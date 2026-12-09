@@ -13,6 +13,7 @@ import (
 
 	"github.com/flynnkc/oci-frugal/src/pkg/configuration"
 	"github.com/flynnkc/oci-frugal/src/pkg/controller"
+	"github.com/flynnkc/oci-frugal/src/pkg/controller/handler"
 	"github.com/oracle/oci-go-sdk/v65/common"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -24,15 +25,54 @@ type fakeController struct {
 	plans, executes, closes atomic.Int32
 	planErr, executeErr     error
 	check                   func()
+	resources               []controller.ResourceResult
 }
 
 func (c *fakeController) Plan(context.Context) (controller.Result, error) {
 	c.plans.Add(1)
-	r := controller.Result{Region: c.region, DryRun: true}
+	r := controller.Result{Region: c.region, DryRun: true, Resources: c.resources}
 	if c.planErr != nil {
 		r.Error = c.planErr.Error()
 	}
 	return r, c.planErr
+}
+
+func TestFunctionBudgetBlocksEveryRegionBeforeWrites(t *testing.T) {
+	timeout := 10 * time.Second
+	cfg, err := configuration.NewConfiguration(configuration.ConfigurationOpts{
+		Timeout: &timeout,
+	})
+	require.NoError(t, err)
+	first := &fakeController{region: "us-ashburn-1"}
+	second := &fakeController{
+		region: "us-phoenix-1",
+		resources: []controller.ResourceResult{{
+			Status: "planned",
+			Operations: []handler.Operation{
+				{Status: "planned"}, {Status: "planned"}, {Status: "planned"},
+				{Status: "planned"}, {Status: "planned"}, {Status: "noop"},
+			},
+		}},
+	}
+	deps := dependencies{
+		function: true,
+		scope:    []string{first.region, second.region},
+		controller: func(opts controller.ControllerOpts) (controller.Controller, error) {
+			assert.True(t, opts.TaggedOnly)
+			if *opts.Region == first.region {
+				return first, nil
+			}
+			return second, nil
+		},
+	}
+	result, err := run(context.Background(), cfg, deps)
+	require.ErrorContains(t, err, "us-phoenix-1: estimated 11 execution attempts")
+	assert.Equal(t, "blocked", result.Phase)
+	for _, c := range []*fakeController{first, second} {
+		assert.EqualValues(t, 1, c.plans.Load())
+		assert.Zero(t, c.executes.Load())
+		assert.EqualValues(t, 1, c.closes.Load())
+	}
 }
 func (c *fakeController) Execute(
 	_ context.Context,

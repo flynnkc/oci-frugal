@@ -255,3 +255,16 @@ func TestUniformSearchDiscovery(t *testing.T) {
 	assert.Equal(t, "MysqlDbSystem", plan.Resources[0].Type)
 	assert.Equal(t, int32(1), h.plans.Load())
 }
+
+func TestTaggedOnlyReportKeepsScheduleCandidates(t *testing.T) {
+	untagged := item("untagged", "Instance", "1")
+	untagged.DefinedTags = nil
+	c, h, search := testController(untagged, item("tagged", "Instance", "1"))
+	c.taggedOnly = true
+	plan, err := c.Plan(context.Background())
+	require.NoError(t, err)
+	require.Len(t, plan.Resources, 1)
+	assert.Equal(t, "tagged", plan.Resources[0].ID)
+	assert.Equal(t, 2, search.calls)
+	assert.EqualValues(t, 1, h.plans.Load())
+}

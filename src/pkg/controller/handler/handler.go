@@ -18,14 +18,15 @@ import (
 // Operation describes one concrete power request. Submitted means OCI accepted
 // the request; it does not imply that the asynchronous transition has completed.
 type Operation struct {
-	ID        string `json:"id"`
-	ParentID  string `json:"parent_id,omitempty"`
-	Type      string `json:"type"`
-	Action    string `json:"action"`
-	State     string `json:"state,omitempty"`
-	Status    string `json:"status"`
-	Message   string `json:"message,omitempty"`
-	RequestID string `json:"request_id,omitempty"`
+	ID         string `json:"id"`
+	ParentID   string `json:"parent_id,omitempty"`
+	Type       string `json:"type"`
+	Action     string `json:"action"`
+	State      string `json:"state,omitempty"`
+	Status     string `json:"status"`
+	Message    string `json:"message,omitempty"`
+	RequestID  string `json:"request_id,omitempty"`
+	Submission string `json:"submission,omitempty"`
 }
 
 type Handler interface {
@@ -342,12 +343,14 @@ func (h *ResourceHandler) Execute(ctx context.Context, op Operation) (Operation,
 	if err != nil {
 		op.Status = "failed"
 		op.Message = err.Error()
+		op.Submission = "not_attempted"
 		return op, err
 	}
 	op = current
 	if op.Status == "noop" {
 		return op, nil
 	}
+	ctx, dispatches := ociapi.TrackDispatches(ctx)
 	switch op.Type {
 	case "Instance":
 		a := h.shutdown
@@ -422,6 +425,15 @@ func (h *ResourceHandler) Execute(ctx context.Context, op Operation) (Operation,
 	if err != nil {
 		op.Status = "failed"
 		op.Message = err.Error()
+		attempts, status := dispatches()
+		switch {
+		case attempts == 0:
+			op.Submission = "not_attempted"
+		case attempts == 1 && status >= 400 && status < 500 && status != 408:
+			op.Submission = "rejected"
+		default:
+			op.Submission = "uncertain"
+		}
 		return op, err
 	}
 	op.Status = "submitted"

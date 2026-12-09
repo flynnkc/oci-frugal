@@ -74,8 +74,8 @@ The expanded service implementation passes `make check` on Go 1.26.5
 statement coverage is 91.2%. Tests use in-memory HTTP dispatch and synthetic
 credentials; no live OCI calls were made. See RESOURCE_SUPPORT.md for the full
 service matrix and uniform Search discovery limitations.
-The minimum Go version is now 1.25 because PostgreSQL start/stop requires OCI SDK
-v65.120.0.
+PostgreSQL start/stop requires OCI SDK v65.120.0. The current minimum Go
+version is 1.26.11.
 
 `make security` was run with govulncheck v1.1.4, installed temporarily outside the
 repository, and network access to the vulnerability database. It did **not** pass:
@@ -85,3 +85,21 @@ detected call paths. The reported standard-library fixes extend through Go
 1.26.11. Build with a patched supported Go toolchain and rerun the scanner before
 release; these results do not establish that every advisory is exploitable in
 this CLI. A minimum language version in go.mod is not a security patch guarantee.
+
+## OCI Functions timing gate
+
+The function runner scopes each invocation to configured regions (the local
+region by default), limits work to 275 seconds, and checks the estimated
+regional execution budget before crossing the global planning barrier.
+Acceptance requires measuring cold and warm invocation-to-report latency in an
+authorized sandbox at peak inventory and submission counts. Mocked checks
+verify the write boundary and request outcomes. OCI latency, indexing coverage,
+throttling, and the full-run 300-second target require live validation.
+
+The dependency scan with govulncheck v1.1.4 on Go 1.26.11 found no reachable
+vulnerabilities and four findings in required modules without detected call paths.
+
+An offline cancellation test exposed a race inside OCI SDK v65.120.0's retry
+loop when cancellation and an in-flight response coincide. An aborted write can
+still leave an uncertain submission. Include in-flight cancellation and report
+reconciliation in the sandbox timing gate and track the SDK fix before rollout.

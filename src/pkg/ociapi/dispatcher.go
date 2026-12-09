@@ -14,6 +14,22 @@ import (
 )
 
 type attemptKey struct{}
+type dispatchCountKey struct{}
+
+type dispatchResult struct {
+	count  atomic.Uint64
+	status atomic.Int32
+}
+
+// TrackDispatches counts requests handed to the SDK transport, excluding
+// requests canceled while waiting for a limiter token, and records the last
+// HTTP status. A transport failure records status zero.
+func TrackDispatches(ctx context.Context) (context.Context, func() (uint64, int)) {
+	result := new(dispatchResult)
+	return context.WithValue(ctx, dispatchCountKey{}, result), func() (uint64, int) {
+		return result.count.Load(), int(result.status.Load())
+	}
+}
 
 // Budget shares admission control, 429 cooldown and metrics across a region.
 // It never retries requests: the SDK retains ownership of retry eligibility.
@@ -138,10 +154,21 @@ func (d *Dispatcher) Do(req *http.Request) (*http.Response, error) {
 	if d.log != nil {
 		d.log.Debug("OCI HTTP attempt started", "method", req.Method, "attempt", attempt, "limiter_wait", time.Since(started))
 	}
+	result, _ := req.Context().Value(dispatchCountKey{}).(*dispatchResult)
+	if result != nil {
+		result.count.Add(1)
+	}
 	resp, err := d.next.Do(req)
 	status := 0
 	if resp != nil {
 		status = resp.StatusCode
+	}
+	if result != nil {
+		if err != nil {
+			result.status.Store(0)
+		} else {
+			result.status.Store(int32(status))
+		}
 	}
 	if b, ok := d.limiter.(*Budget); ok {
 		b.observe(status)

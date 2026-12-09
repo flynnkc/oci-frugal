@@ -1,9 +1,10 @@
 module github.com/flynnkc/oci-frugal
 
-go 1.25.0
+go 1.26.11
 
 require (
 	github.com/flynnkc/token-pool v1.0.0
+	github.com/fnproject/fdk-go v0.1.31
 	github.com/oracle/oci-go-sdk/v65 v65.120.0
 	github.com/stretchr/testify v1.10.0
 )

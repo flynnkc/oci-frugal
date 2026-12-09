@@ -177,6 +177,7 @@ func TestServiceRechecksFailuresAndNoops(t *testing.T) {
 					if scenario == "write_failure" {
 						require.Error(t, err)
 						assert.Equal(t, "failed", op.Status)
+						assert.Equal(t, "rejected", op.Submission)
 					} else {
 						require.NoError(t, err)
 						assert.Equal(t, "noop", op.Status)
@@ -211,6 +212,39 @@ func TestPoolHardStop(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "submitted", op.Status)
 	assert.Equal(t, 1, writes)
+}
+
+func TestSubmissionAfterTimeout(t *testing.T) {
+	for _, dispatched := range []bool{false, true} {
+		ctx, cancel := context.WithCancel(context.Background())
+		if !dispatched {
+			cancel()
+		}
+		writes := 0
+		h, err := NewResourceHandler(HandlerOpts{
+			ConfigProvider: testProvider(t),
+			Limiter:        &countLimiter{},
+			HTTPClient: testDispatcher(func(req *http.Request) (*http.Response, error) {
+				if req.Method == http.MethodGet {
+					return jsonResponse(http.StatusOK, `{"lifecycleState":"STOPPED"}`), nil
+				}
+				writes++
+				return jsonResponse(http.StatusRequestTimeout, `{"code":"RequestTimeout"}`), nil
+			}),
+		})
+		require.NoError(t, err)
+		op, err := h.Execute(ctx, Operation{ID: "synthetic", Type: "InstancePool", Action: "on"})
+		cancel()
+		require.Error(t, err)
+		require.Equal(t, "failed", op.Status)
+		if dispatched {
+			assert.Equal(t, 1, writes)
+			assert.Equal(t, "uncertain", op.Submission)
+		} else {
+			assert.Zero(t, writes)
+			assert.Equal(t, "not_attempted", op.Submission)
+		}
+	}
 }
 
 func TestPostgresqlStoppedAlias(t *testing.T) {

@@ -37,6 +37,7 @@ type SearchAPI interface {
 type TagController struct {
 	log          *slog.Logger
 	tagNamespace string
+	taggedOnly   bool
 	region       string
 	scheduler    scheduler.Scheduler
 	action       action.Action
@@ -96,6 +97,7 @@ func NewTagController(opts ControllerOpts) (*TagController, error) {
 	c := &TagController{
 		log:          log,
 		tagNamespace: *opts.TagNamespace,
+		taggedOnly:   opts.TaggedOnly,
 		scheduler:    opts.Scheduler,
 		action:       opts.SupportedActions,
 		handler:      h,
@@ -148,6 +150,11 @@ func (tc *TagController) Search(
 			if item.ResourceType != nil && !handler.Supported(*item.ResourceType) {
 				continue
 			}
+			if tc.taggedOnly {
+				if _, ok := item.DefinedTags[tc.tagNamespace]; !ok {
+					continue
+				}
+			}
 			if item.Identifier != nil {
 				key := resourceKey{kind: strings.ToLower(value(item.ResourceType)), id: *item.Identifier}
 				if ids[key] {
@@ -184,6 +191,7 @@ func (tc *TagController) Plan(ctx context.Context) (Result, error) {
 		result.FinishedAt = time.Now().UTC()
 		return result, err
 	}
+	tc.logger().Info("Regional discovery finished", "candidates", len(collection.Items), "elapsed", time.Since(result.StartedAt))
 	result.Resources = make([]ResourceResult, len(collection.Items))
 	parallel(len(collection.Items), func(i int) {
 		item := collection.Items[i]

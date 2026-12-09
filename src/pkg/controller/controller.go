@@ -48,4 +48,5 @@ type ControllerOpts struct {
 	SupportedActions      action.Action
 	LogFunc               configuration.LogFunc
 	Shutdown              string
+	TaggedOnly            bool // Omit resources without the schedule namespace from reports.
 }

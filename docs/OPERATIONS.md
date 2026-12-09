@@ -73,3 +73,32 @@ listing fallback, synthetic child or special HeatWave tag namespace. Independent
 HeatWave scheduling requires a Search record compatible with its parent-ID API.
 Frugal does not coordinate pool/member or parent/child operations; their scopes and
 dependency ordering belong to the platform engineer and invoking workflow.
+
+## OCI Functions
+
+See the [deployment guide](../DEPLOYMENT_GUIDE.md) for packaging, configuration,
+and scheduling.
+
+The handler returns compact JSON. HTTP gateway invocations use status 500 for
+configuration or run failures. For direct and scheduled invocations, alert on
+the JSON `error` field as well as platform errors. The Go FDK can deliver an error
+report as a successful transport response. Function reports omit resources
+without the selected schedule tag namespace.
+
+The function starts its work deadline before configuration and authentication.
+It reserves five seconds before a shorter platform deadline for returning the
+report, and caps work at 275 seconds even if the platform allows more time.
+After all regions finish planning, it estimates time at the configured regional
+rate without crediting unused burst tokens. It budgets two attempts for each
+planned write and one for each planned no-op recheck, plus five seconds for the
+last request. An oversized estimate blocks all writes. Retries, throttling,
+latency, or state changes can still exhaust the budget during execution.
+
+Before enabling writes, measure invocation-to-report time for cold and warm
+runs at the approved maximum scope. Record Search page counts, planning and
+execution times, peak power requests and DB nodes per region, attempts, limiter
+wait, throttling, memory, and serialized report size. Dry-run measures discovery and planning. Use
+separately authorized sandbox writes to measure execution and partial failures.
+Set the regional rate and burst from those measurements and verify the peak
+workload produces a complete report in under 300 seconds. Keep invocations
+serialized and reconcile uncertainty or missing reports before re-invoking.

@@ -70,8 +70,8 @@ execute concurrently. Operators must arrange dependencies outside this invocatio
 
 ## SDK, permissions and verification
 
-PostgreSQL start/stop requires the SDK update to v65.120.0, which raises this
-repository's minimum Go version to 1.25. CI reads its version from go.mod.
+PostgreSQL start/stop requires OCI SDK v65.120.0. The repository requires Go
+1.26.11 or newer. CI reads its version from go.mod.
 
 The principal needs discovery/read permissions and the corresponding service
 start/stop or activate/deactivate permissions. New adapters do not provision tags,

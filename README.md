@@ -48,7 +48,7 @@ than treated as power flags.
 
 ## Build and preview
 
-Use the Go version specified in `go.mod` (Go 1.25 or newer).
+Use Go 1.26.11 or newer, as specified in `go.mod`.
 
 ```sh
 go build -o /tmp/oci-frugal ./src
@@ -67,6 +67,30 @@ supports `instance_principal`, `resource_principal`, and `workload_principal`. O
 credentials and IAM permissions must allow resource discovery and reads of managed
 resources; execution also requires the corresponding service power permissions.
 Scheduling never creates namespaces or tag definitions automatically.
+
+## OCI Functions
+
+Build a code-only OCI Functions archive for your application's architecture.
+
+```sh
+make function-archive FUNCTION_ARCH=arm64
+```
+
+Use `amd64` for x86 or `multi` for a multi-architecture application. Upload the
+resulting ZIP from `bin/` with **Create from archive** and select runtime `ol9`.
+
+The function uses resource principal authentication and defaults to dry-run.
+Set `FRUGAL_DRY_RUN=false` to enable request submission after validating the
+target. Set `FRUGAL_REGIONS` to a comma-separated list of full OCI region names
+to plan multiple regions in one invocation. The fallback is `FRUGAL_REGION`,
+then the function's own region. The function takes its settings from the
+environment and ignores the invocation payload.
+
+The application allows up to 275 seconds of work, shortened by
+`FRUGAL_TIMEOUT` or the invocation deadline. It budgets the execution phase
+before allowing writes. A full run reaches request submission and produces a
+JSON report. See the [deployment guide](DEPLOYMENT_GUIDE.md) for the setup and
+validation workflow.
 
 ## Schedule tags
 
@@ -152,6 +176,10 @@ include their parent DB system ID. Statuses are `skipped`, `planned`, `noop`,
 `submitted`, and `failed`. `planned` operations in a blocked report were **not
 executed**. A failed resource can include both submitted and failed node operations, so
 inspect its individual operations before retrying.
+
+Failed operations include a `submission` field indicating `not_attempted`,
+`rejected`, or `uncertain`. Reconcile uncertain outcomes against OCI before
+retrying.
 
 `submitted` means OCI accepted the request. It does not mean an asynchronous start or
 stop has finished. OCI request IDs are included when available. State is read again

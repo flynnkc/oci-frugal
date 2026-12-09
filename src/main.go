@@ -8,16 +8,12 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"os"
-	"os/signal"
 	"strconv"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/flynnkc/oci-frugal/src/pkg/configuration"
 	"github.com/flynnkc/oci-frugal/src/pkg/controller"
-	"github.com/flynnkc/oci-frugal/src/pkg/id"
 	"github.com/flynnkc/oci-frugal/src/pkg/scheduler"
 )
 
@@ -34,13 +30,8 @@ type report struct {
 type dependencies struct {
 	regions    func(context.Context, *configuration.Configuration) ([]string, error)
 	controller func(controller.ControllerOpts) (controller.Controller, error)
-}
-
-func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	code := command(ctx, os.Args[1:], os.LookupEnv, os.Stdout, os.Stderr, defaultDependencies())
-	stop()
-	os.Exit(code)
+	function   bool
+	scope      []string
 }
 
 func command(
@@ -89,21 +80,6 @@ func writeCommandError(out, errOut io.Writer, commandErr error) {
 	}
 }
 
-func defaultDependencies() dependencies {
-	return dependencies{
-		regions: func(ctx context.Context, cfg *configuration.Configuration) ([]string, error) {
-			client, err := id.NewIdentityClient(cfg.Provider())
-			if err != nil {
-				return nil, err
-			}
-			return client.GetRegions(ctx)
-		},
-		controller: func(opts controller.ControllerOpts) (controller.Controller, error) {
-			return controller.NewTagController(opts)
-		},
-	}
-}
-
 func run(
 	ctx context.Context,
 	cfg *configuration.Configuration,
@@ -137,8 +113,14 @@ func run(
 			log.Info("Run finished", "phase", r.Phase, "elapsed", time.Since(r.StartedAt))
 		}
 	}()
-	regions := []string{*cfg.Region()}
-	if regions[0] == "" {
+	regions := deps.scope
+	if len(regions) == 0 && *cfg.Region() != "" {
+		regions = []string{*cfg.Region()}
+	}
+	if len(regions) == 0 {
+		if deps.regions == nil {
+			return finish(fmt.Errorf("no regions configured"))
+		}
 		var err error
 		log.Info("Discovering subscribed regions")
 		regions, err = deps.regions(ctx, cfg)
@@ -168,6 +150,7 @@ func run(
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			started := time.Now()
 			log.Info("Region planning started", "region", region)
 			c, err := deps.controller(controller.ControllerOpts{
 				ConfigurationProvider: cfg.Provider(),
@@ -178,6 +161,7 @@ func run(
 				LogFunc:               cfg.MakeLog,
 				Shutdown:              cfg.Shutdown(),
 				Rate:                  cfg.Rate(), Burst: cfg.Burst(),
+				TaggedOnly: deps.function,
 			})
 			if err != nil {
 				errs[i] = fmt.Errorf("%s: %w", region, err)
@@ -190,7 +174,7 @@ func run(
 			}
 			controllers[i] = c
 			r.Regions[i], err = c.Plan(ctx)
-			log.Info("Region planning finished", "region", region, "resources", len(r.Regions[i].Resources), "error", err)
+			log.Info("Region planning finished", "region", region, "resources", len(r.Regions[i].Resources), "elapsed", time.Since(started), "error", err)
 			if err != nil {
 				errs[i] = fmt.Errorf("%s: %w", region, err)
 			}
@@ -210,6 +194,13 @@ func run(
 		r.Phase = "dry_run"
 		return finish(nil)
 	}
+	if deps.function {
+		deadline, _ := ctx.Deadline()
+		if err := checkExecutionBudget(r.Regions, cfg.Rate(), time.Until(deadline)); err != nil {
+			r.Phase = "blocked"
+			return finish(err)
+		}
+	}
 	r.Phase = "execution"
 	log.Info("Submitting planned operations")
 	for i, c := range controllers {
@@ -217,9 +208,10 @@ func run(
 		go func() {
 			defer wg.Done()
 			var err error
+			started := time.Now()
 			log.Info("Region execution started", "region", regions[i])
 			r.Regions[i], err = c.Execute(ctx, r.Regions[i])
-			log.Info("Region execution finished", "region", regions[i], "error", err)
+			log.Info("Region execution finished", "region", regions[i], "elapsed", time.Since(started), "error", err)
 			if err != nil {
 				errs[i] = fmt.Errorf("%s: %w", regions[i], err)
 			}
