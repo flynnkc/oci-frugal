@@ -285,7 +285,7 @@ func parseOptions(
 	stringFlag(
 		&opts.Shutdown, "shutdown", "SHUTDOWN",
 		fmt.Sprintf(
-			"Compute shutdown policy: soft or hard (default %s)",
+			"Compute/pool shutdown policy: soft or hard (default %s)",
 			configuration.DEFAULT_SHUTDOWN,
 		),
 	)

@@ -75,6 +75,7 @@ type AnalyticsAPI interface {
 }
 
 type ResourceHandler struct {
+	extra     map[string]powerAdapter
 	compute   ComputeAPI
 	database  DatabaseAPI
 	analytics AnalyticsAPI
@@ -82,6 +83,8 @@ type ResourceHandler struct {
 }
 
 type HandlerOpts struct {
+	// HTTPClient optionally supplies a custom SDK dispatcher (for offline tests).
+	HTTPClient     common.HTTPRequestDispatcher
 	Log            *slog.Logger
 	ConfigProvider common.ConfigurationProvider
 	Limiter        ociapi.Limiter
@@ -112,25 +115,33 @@ func NewResourceHandler(opts HandlerOpts) (*ResourceHandler, error) {
 	if err != nil {
 		return nil, err
 	}
-	compute.HTTPClient = ociapi.NewDispatcher(compute.HTTPClient, opts.Limiter, opts.Log)
-	db.HTTPClient = ociapi.NewDispatcher(db.HTTPClient, opts.Limiter, opts.Log)
-	a.HTTPClient = ociapi.NewDispatcher(a.HTTPClient, opts.Limiter, opts.Log)
-	return &ResourceHandler{
+	compute.HTTPClient = sdkDispatcher(compute.HTTPClient, opts)
+	db.HTTPClient = sdkDispatcher(db.HTTPClient, opts)
+	a.HTTPClient = sdkDispatcher(a.HTTPClient, opts)
+	h := &ResourceHandler{
 		compute:   &compute,
 		database:  &db,
 		analytics: &a,
 		shutdown:  shutdown,
-	}, nil
+	}
+	if err := h.initServices(opts, &db); err != nil {
+		return nil, err
+	}
+	return h, nil
 }
 
 func (h *ResourceHandler) SetRegion(region string) {
 	h.compute.SetRegion(region)
 	h.database.SetRegion(region)
 	h.analytics.SetRegion(region)
+	for _, adapter := range h.extra {
+		adapter.setRegion(region)
+	}
 }
 
 func Supported(kind string) bool {
-	return kind == "Instance" || kind == "DbSystem" || kind == "AnalyticsInstance"
+	_, extended := extendedStates[strings.ToLower(kind)]
+	return extended || kind == "Instance" || kind == "DbSystem" || kind == "AnalyticsInstance"
 }
 
 func (h *ResourceHandler) Plan(ctx context.Context, t task.Task) ([]Operation, error) {
@@ -154,6 +165,9 @@ func (h *ResourceHandler) Plan(ctx context.Context, t task.Task) ([]Operation, e
 		op, err := h.inspect(ctx, op)
 		if err != nil {
 			return nil, err
+		}
+		if strings.EqualFold(op.Type, "MysqlHeatWaveCluster") {
+			op.ParentID = op.ID
 		}
 		return []Operation{op}, nil
 	}
@@ -270,7 +284,15 @@ func (h *ResourceHandler) inspect(ctx context.Context, op Operation) (Operation,
 		}
 		op.State = string(r.LifecycleState)
 	default:
-		return op, fmt.Errorf("unsupported resource type %q", op.Type)
+		a, ok := h.adapter(op.Type)
+		if !ok {
+			return op, fmt.Errorf("unsupported resource type %q", op.Type)
+		}
+		state, err := a.read(ctx, op.ID)
+		if err != nil {
+			return op, err
+		}
+		op.State = state
 	}
 	return classify(op)
 }
@@ -288,9 +310,16 @@ func classify(op Operation) (Operation, error) {
 	case "AnalyticsInstance":
 		on, off = "ACTIVE", "INACTIVE"
 	default:
-		return op, fmt.Errorf("unsupported resource type %q", op.Type)
+		states, ok := extendedStates[strings.ToLower(op.Type)]
+		if !ok {
+			return op, fmt.Errorf("unsupported resource type %q", op.Type)
+		}
+		on, off = states.on, states.off
 	}
 	op.Message = ""
+	if strings.EqualFold(op.Type, "PostgresqlDbSystem") && op.State == "STOPPED" {
+		off = "STOPPED"
+	}
 	if (op.Action == "on" && op.State == on) || (op.Action == "off" && op.State == off) {
 		op.Status = "noop"
 		op.Message = "already in desired state"
@@ -382,6 +411,13 @@ func (h *ResourceHandler) Execute(ctx context.Context, op Operation) (Operation,
 			err = e
 			op.RequestID = value(r.OpcRequestId)
 		}
+	default:
+		a, ok := h.adapter(op.Type)
+		if !ok {
+			err = fmt.Errorf("unsupported resource type %q", op.Type)
+		} else {
+			op.RequestID, err = a.write(ctx, op.ID, op.Action)
+		}
 	}
 	if err != nil {
 		op.Status = "failed"
@@ -397,4 +433,11 @@ func value(p *string) string {
 		return ""
 	}
 	return *p
+}
+
+func sdkDispatcher(next common.HTTPRequestDispatcher, opts HandlerOpts) *ociapi.Dispatcher {
+	if opts.HTTPClient != nil {
+		next = opts.HTTPClient
+	}
+	return ociapi.NewDispatcher(next, opts.Limiter, opts.Log)
 }

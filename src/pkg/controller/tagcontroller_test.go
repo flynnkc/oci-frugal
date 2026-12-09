@@ -135,8 +135,8 @@ func TestPlanIsReadOnlyAndDeduplicates(t *testing.T) {
 }
 func TestPlanningErrorsBlockWrites(t *testing.T) {
 	for _, bad := range []rs.ResourceSummary{
-		item("adb", "AutonomousDatabase", "1"),
-		item("oic", "IntegrationInstance", "0"),
+		{ResourceType: common.String("Instance"), DefinedTags: map[string]map[string]interface{}{"Schedule": {"AnyDay": strings.TrimSuffix(strings.Repeat("1,", 24), ",")}}},
+		{Identifier: common.String("missing-type"), DefinedTags: map[string]map[string]interface{}{"Schedule": {"AnyDay": strings.TrimSuffix(strings.Repeat("0,", 24), ",")}}},
 		item("bad", "Instance", "3"),
 		item("bad", "Instance", "-1"),
 		item("bad", "Instance", "broken"),
@@ -217,4 +217,41 @@ func TestNodeFailureDoesNotHideOtherResults(t *testing.T) {
 		result.Resources[0].Operations[1].Status,
 		"lost partial execution results",
 	)
+}
+
+// A handler's service-specific discovery method must never be invoked: all
+// inventory comes from the Search response, including MySQL and HeatWave.
+type discoveryTrap struct {
+	*handlerMock
+	calls int
+}
+
+func (h *discoveryTrap) Discover(context.Context, string) ([]rs.ResourceSummary, error) {
+	h.calls++
+	return nil, errors.New("service-specific discovery must not run")
+}
+func TestUniformSearchDiscovery(t *testing.T) {
+	c, h, search := testController(
+		item("shared-id", "MysqlDbSystem", "1"),
+		item("shared-id", "MysqlHeatWaveCluster", "0"),
+		item("unrelated", "Bucket", "1"),
+		item("removed-service", "BigDataService", "1"),
+	)
+	trap := &discoveryTrap{handlerMock: h}
+	c.handler = trap
+	plan, err := c.Plan(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, "query all resources", QUERY)
+	assert.Equal(t, 2, search.calls, "standard Search pagination must be used")
+	assert.Zero(t, trap.calls, "no supplementary discovery")
+	require.Len(t, plan.Resources, 2, "filter unrelated types and deduplicate by type and ID")
+	assert.Equal(t, int32(2), h.plans.Load())
+	assert.Zero(t, h.writes.Load())
+	// Missing Search records must not produce synthetic children or API listing.
+	c, h, _ = testController(item("parent", "MysqlDbSystem", "1"))
+	plan, err = c.Plan(context.Background())
+	require.NoError(t, err)
+	require.Len(t, plan.Resources, 1)
+	assert.Equal(t, "MysqlDbSystem", plan.Resources[0].Type)
+	assert.Equal(t, int32(1), h.plans.Load())
 }

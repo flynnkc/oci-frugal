@@ -10,7 +10,9 @@ docs/READINESS.md, and docs/OPERATIONS.md before changing behavior.
 - src/pkg/configuration: shared validation, authentication and logging.
 - src/pkg/scheduler: pure schedule evaluation, precedence and timezone behavior.
 - src/pkg/controller: discovery, planning, workers and execution barrier.
-- src/pkg/controller/handler: service-specific state checks and power operations.
+- src/pkg/controller/handler: service-specific state checks and power operations;
+  services.go wires SDK adapters. All resource inventory uses Resource Search.
+  See docs/RESOURCE_SUPPORT.md for discovery, lifecycle and credential contracts.
 - src/pkg/ociapi: request deadlines and shared regional limiter.
 - src/pkg/id: subscribed regions and explicit tag provisioning helper.
 
@@ -29,6 +31,8 @@ docs/READINESS.md, and docs/OPERATIONS.md before changing behavior.
 - Do not replace application safeguards with instructions in documentation.
 
 ## Behavioral invariants
+- All resource types use the standard Resource Search discovery path. Do not add
+  service-specific discovery fallbacks or synthetic resources for indexing gaps.
 - Planning and dry runs must never submit writes or provision tags.
 - Join planning in every region before execution; any planning failure blocks writes.
 - Validate the selected schedule completely, capture one evaluation instant, and

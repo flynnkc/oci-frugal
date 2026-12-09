@@ -19,8 +19,9 @@ certification of OCI behavior.
   instant and applies a run timeout and signal cancellation.
 - controller/tagcontroller.go paginates/deduplicates discovery, limits workers,
   and blocks execution of failed plans.
-- controller/handler/handler.go supports Compute, VM DB nodes and Analytics;
-  rechecks lifecycle state and distinguishes no-op, submitted and failed outcomes.
+- controller/handler/handler.go and services.go support the resources listed in
+  RESOURCE_SUPPORT.md; recheck lifecycle state and distinguish no-op, submitted
+  and failed outcomes. Resource inventory uses the same Search path for all types.
 - ociapi/call.go bounds SDK operations; ociapi/dispatcher.go gates HTTP attempts
   through a shared regional budget, including retries and shared 429 cooldowns.
 - Scheduler parsing and precedence, partial failures, cancellation, pagination,
@@ -65,3 +66,22 @@ rules. CONTRIBUTING.md, SECURITY.md, the PR template, dependency-update config,
 Makefile and operations runbook establish a lightweight development baseline.
 Dependabot requires repository-host support/enabling; branch protection, security
 contacts, monitoring and IAM remain administrator/operator work.
+
+## Resource support implementation validation
+
+The expanded service implementation passes `make check` on Go 1.26.5
+(darwin/arm64), including race-enabled tests, vet and binary build. Handler
+statement coverage is 91.2%. Tests use in-memory HTTP dispatch and synthetic
+credentials; no live OCI calls were made. See RESOURCE_SUPPORT.md for the full
+service matrix and uniform Search discovery limitations.
+The minimum Go version is now 1.25 because PostgreSQL start/stop requires OCI SDK
+v65.120.0.
+
+`make security` was run with govulncheck v1.1.4, installed temporarily outside the
+repository, and network access to the vulnerability database. It did **not** pass:
+it reported 15 reachable standard-library advisories for the installed Go 1.26.5
+toolchain, plus four imported-package and eight required-module findings without
+detected call paths. The reported standard-library fixes extend through Go
+1.26.11. Build with a patched supported Go toolchain and rerun the scanner before
+release; these results do not establish that every advisory is exploitable in
+this CLI. A minimum language version in go.mod is not a security patch guarantee.

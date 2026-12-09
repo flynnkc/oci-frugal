@@ -267,8 +267,8 @@ func TestInvalidInputAndCancellationNeverWrite(t *testing.T) {
 	assert.Zero(t, m.reads)
 	for _, r := range []rs.ResourceSummary{
 		{},
-		resource("AutonomousDatabase", "adb"),
-		resource("IntegrationInstance", "oic"),
+		resource("UnknownService", "unknown"),
+		resource("UnknownService2", "unknown2"),
 	} {
 		_, err := h.Plan(context.Background(), task.NewTask(action.ON, r))
 		assert.Error(t, err, "accepted unsupported input: %+v", r)

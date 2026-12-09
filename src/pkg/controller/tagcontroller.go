@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -19,10 +20,9 @@ import (
 )
 
 const (
-	// Keep unimplemented advertised types discoverable so they produce explicit
-	// errors when tagged for an action, rather than silently disappearing.
-	QUERY = "query instance, dbsystem, autonomousdatabase, " +
-		"analyticsinstance, integrationinstance resources"
+	// Discover uniformly without requiring OCI to accept each supported type name
+	// in the query. Unsupported types are filtered from the returned inventory.
+	QUERY         = "query all resources"
 	TC_WORK_QUEUE = 8
 )
 
@@ -130,7 +130,8 @@ func (tc *TagController) Search(
 		Limit: common.Int(1000),
 	}
 	pages := make(map[string]bool)
-	ids := make(map[string]bool)
+	type resourceKey struct{ kind, id string }
+	ids := make(map[resourceKey]bool)
 	for {
 		tc.logger().Debug("Resource discovery page started", "region", tc.region)
 		resp, err := ociapi.Call(
@@ -144,11 +145,15 @@ func (tc *TagController) Search(
 		}
 		tc.logger().Debug("Resource discovery page received", "region", tc.region, "items", len(resp.Items))
 		for _, item := range resp.Items {
+			if item.ResourceType != nil && !handler.Supported(*item.ResourceType) {
+				continue
+			}
 			if item.Identifier != nil {
-				if ids[*item.Identifier] {
+				key := resourceKey{kind: strings.ToLower(value(item.ResourceType)), id: *item.Identifier}
+				if ids[key] {
 					continue
 				}
-				ids[*item.Identifier] = true
+				ids[key] = true
 			}
 			collection.Items = append(collection.Items, item)
 		}

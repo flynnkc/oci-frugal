@@ -63,3 +63,13 @@ OCI during the pilot. Do not automatically loop failed invocations.
 For a binary regression, disable scheduling, restore the retained known-good
 binary/configuration, preview and validate before resuming. Reverting code does
 not reverse power operations already accepted by OCI.
+
+## Added service inputs
+
+Review [resource support](RESOURCE_SUPPORT.md) when enabling the new adapters.
+All resource inventory comes from OCI Resource Search, including MySQL and
+HeatWave. A resource missing from Search is not scheduled; there is no service
+listing fallback, synthetic child or special HeatWave tag namespace. Independent
+HeatWave scheduling requires a Search record compatible with its parent-ID API.
+Frugal does not coordinate pool/member or parent/child operations; their scopes and
+dependency ordering belong to the platform engineer and invoking workflow.

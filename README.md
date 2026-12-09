@@ -11,15 +11,36 @@ Supported power operations:
 
 | Resource | On | Off |
 | --- | --- | --- |
-| Compute instance | START | SOFTSTOP by default; STOP with `-shutdown hard` |
+| Compute instance (including independently tagged OKE/pool members) | START | SOFTSTOP by default; STOP with `-shutdown hard` |
+| Compute instance pool | Start pool | Softstop pool by default; stop with `-shutdown hard` |
 | VM DB system | START for each DB node | STOP for each DB node |
+| Autonomous Database | Start | Stop |
 | Analytics instance | Start | Stop |
+| MySQL DB system | Start | Stop with MySQL FAST shutdown |
+| HeatWave cluster | Start | Stop |
+| Data Science notebook session | Activate | Deactivate |
+| Data Science model deployment | Activate | Deactivate |
+| PostgreSQL DB system | Start | Stop |
+| Integration instance | Start | Stop |
+| Container Instance | Start | Stop |
+| GoldenGate deployment | Start | Stop |
 
 DB node discovery uses the Database API, follows pagination, and includes all nodes.
-Bare metal and Exadata DB systems are rejected for power scheduling. Autonomous Database
-and Integration instances are discovered but return explicit unsupported-service errors
-when their schedules request an action. Other resource types are outside the current
-discovery scope.
+The existing Base Database handler supports VM DB systems; bare metal and Exadata
+DB systems remain outside that handler's scope. Other resource types are outside
+current discovery scope. Adapter type names and the uniform Resource Search discovery contract are
+listed in [resource support](docs/RESOURCE_SUPPORT.md).
+
+All resource inventory comes from `query all resources`, filtered locally to
+supported resource types. There are no MySQL listing fallbacks, synthetic HeatWave
+children, or extra discovery IAM requirements. Resources not returned by OCI Search
+are not scheduled; MySQL/HeatWave adapters depend on compatible Search records.
+
+Platform engineers own resource selection, savings/shape considerations, scheduling
+of pool members versus pools, and dependencies between services. Frugal does not
+estimate savings, coordinate parent/child schedules, drain application workloads,
+or order service startup/shutdown. Native pool operations and independently tagged
+member-instance operations are both supported.
 
 Capacity scaling and the external HTTP API belong to milestones 3 and 2 respectively and
 are not implemented yet. Numeric capacity values and flex sizing are rejected rather
@@ -27,7 +48,7 @@ than treated as power flags.
 
 ## Build and preview
 
-Use the Go version specified in `go.mod` (Go 1.24 or newer).
+Use the Go version specified in `go.mod` (Go 1.25 or newer).
 
 ```sh
 go build -o /tmp/oci-frugal ./src
@@ -145,7 +166,7 @@ Use `-rate` / `FRUGAL_RATE` and `-burst` / `FRUGAL_BURST` to tune the budget;
 flags override environment values. Rates must be finite and positive with a
 representable refill interval, and bursts must be positive integers.
 
-Resource Search, Compute, Database and Analytics share the regional budget.
+Resource Search and all resource-service clients share the regional budget.
 Reads, node discovery, state checks, writes **and SDK retries** consume tokens
 at the SDK HTTP dispatcher. Authentication/credential refresh and initial Identity
 region discovery are outside this budget. Different processes have independent
@@ -189,7 +210,10 @@ and pull requests.
 Tests use mocked OCI clients and cover read-only planning, action filtering, timezone
 and schedule precedence, lifecycle checks, graceful/hard Compute shutdown, DB pagination
 and multiple nodes, discovery/action failures, stale state, cancellation, limiter
-shutdown, and process exit codes. They do not contact OCI. Live OCI integration and
+shutdown, and process exit codes. Extended-service tests also exercise actual SDK request
+construction and response parsing against an in-memory HTTP dispatcher, including
+read-only planning, stale-state no-ops, failures, cancellation, regional routing,
+uniform Search discovery. They do not contact OCI. Live OCI integration and
 comparative performance benchmarks remain outstanding.
 
 ## Internal adoption and development
