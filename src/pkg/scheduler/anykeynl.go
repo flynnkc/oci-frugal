@@ -87,61 +87,66 @@ func (ts AnykeyNLScheduler) Evaluate(input any) (action.Action, error) {
 	case fmt.Stringer:
 		return ts.parseSchedule(v.String(), ts.hour)
 	default:
-		// Treat as tags and resolve today's active schedule
-		active, err := ts.ActiveSchedule(input)
-		if err != nil {
-			return action.NULL_ACTION, err
-		}
-
-		if strings.TrimSpace(active) == "" {
-			// No active schedule today
-			return action.NULL_ACTION, nil
-		}
-
-		return ts.parseSchedule(active, ts.hour)
+		decision, _, err := ts.EvaluateTags(input)
+		return decision, err
 	}
+}
+
+// EvaluateTags returns the action and the schedule key used to make the decision.
+func (ts AnykeyNLScheduler) EvaluateTags(tags any) (action.Action, string, error) {
+	active, key, err := ts.activeSchedule(tags)
+	if err != nil {
+		return action.NULL_ACTION, key, err
+	}
+	decision, err := ts.parseSchedule(active, ts.hour)
+	return decision, key, err
 }
 
 // ActiveSchedule determines the active schedule per AnykeyNL priority
 // (least -> most specific), with later matches overriding earlier ones:
 // AnyDay -> WeekDay/Weekend -> Day-of-week -> Nth day-of-week in month -> DayOfMonth
 func (ts AnykeyNLScheduler) ActiveSchedule(tags any) (string, error) {
+	active, _, err := ts.activeSchedule(tags)
+	return active, err
+}
+
+func (ts AnykeyNLScheduler) activeSchedule(tags any) (string, string, error) {
 	// Normalize tags into map[string]string
 	t, err := toStringMap(tags)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 
-	active := ""
+	active, key := "", ""
 
 	if v, ok := t[_ANYDAY]; ok && strings.TrimSpace(v) != "" {
-		active = v
+		active, key = v, _ANYDAY
 	}
 	if _, ok := _WEEKDAYS[ts.dow]; ok {
 		if v, ok := t[_WEEKDAY]; ok && strings.TrimSpace(v) != "" {
-			active = v
+			active, key = v, _WEEKDAY
 		}
 	} else if _, ok := _WEEKENDS[ts.dow]; ok {
 		if v, ok := t[_WEEKEND]; ok && strings.TrimSpace(v) != "" {
-			active = v
+			active, key = v, _WEEKEND
 		}
 	}
 	if v, ok := t[ts.dow]; ok && strings.TrimSpace(v) != "" { // exact day name
-		active = v
+		active, key = v, ts.dow
 	}
 	nthKey := fmt.Sprintf("%s%d", ts.dow, ts.dnr) // e.g., Monday2
 	if v, ok := t[nthKey]; ok && strings.TrimSpace(v) != "" {
-		active = v
+		active, key = v, nthKey
 	}
 	if v, ok := t[_DAYOFMO]; ok && strings.TrimSpace(v) != "" {
 		if rep, ok, err := dayOfMonthOverride(v, ts.dom); err != nil {
-			return "", err
+			return "", _DAYOFMO, err
 		} else if ok {
-			active = rep
+			active, key = rep, _DAYOFMO
 		}
 	}
 
-	return active, nil
+	return active, key, nil
 }
 
 // SetLocation changes the timezone of the scheduler

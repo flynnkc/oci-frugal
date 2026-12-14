@@ -1,8 +1,10 @@
 package controller
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -171,11 +173,23 @@ func TestSkippedResourcesAndActionFilter(t *testing.T) {
 		item("off", "Instance", "0"),
 		item("on", "Instance", "1"),
 	)
+	var logs bytes.Buffer
+	c.log = slog.New(slog.NewTextHandler(&logs, nil))
 	c.action = action.ON
 	plan, err := c.Plan(context.Background())
 	require.NoError(t, err)
 	assert.Equal(t, int32(1), h.plans.Load())
-	assert.Len(t, plan.Resources, 4)
+	require.Len(t, plan.Resources, 4)
+	assert.Equal(t, 8, plan.SearchItems)
+	assert.Equal(t, "missing_schedule_namespace", plan.Resources[0].Reason)
+	assert.Equal(t, "schedule_no_action", plan.Resources[1].Reason)
+	assert.Equal(t, "action_filtered", plan.Resources[2].Reason)
+	assert.Equal(t, "power_change_planned", plan.Resources[3].Reason)
+	assert.Contains(t, logs.String(), "resource_id=wildcard type=Instance schedule_key=AnyDay action=none status=skipped reason=schedule_no_action")
+	assert.Contains(t, logs.String(), "resource_id=off type=Instance schedule_key=AnyDay action=off status=skipped reason=action_filtered")
+	assert.Contains(t, logs.String(), "resource_id=on type=Instance schedule_key=AnyDay action=on status=planned reason=power_change_planned")
+	assert.NotContains(t, logs.String(), "resource_id=untagged")
+	assert.Zero(t, h.writes.Load())
 }
 func TestNodeFailureDoesNotHideOtherResults(t *testing.T) {
 	c, h, _ := testController(item("vm", "Instance", "1"))

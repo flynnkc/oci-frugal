@@ -60,16 +60,16 @@ func invokeFunction(
 	ctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
-		return http.StatusInternalServerError, map[string]string{"error": err.Error()}
+		return http.StatusInternalServerError, errorResponse{ExitCode: 1, Error: err.Error()}
 	}
 
 	opts, err := parseOptions(nil, env, log)
 	if err != nil {
-		return http.StatusInternalServerError, map[string]string{"error": err.Error()}
+		return http.StatusInternalServerError, errorResponse{ExitCode: 2, Error: err.Error()}
 	}
 	deps.scope, err = functionRegions(env)
 	if err != nil {
-		return http.StatusInternalServerError, map[string]string{"error": err.Error()}
+		return http.StatusInternalServerError, errorResponse{ExitCode: 2, Error: err.Error()}
 	}
 	deps.function = true
 	if _, ok := env("FRUGAL_DRY_RUN"); !ok {
@@ -89,7 +89,7 @@ func invokeFunction(
 	opts.LogWriter = log
 	cfg, err := configuration.NewConfiguration(opts)
 	if err != nil {
-		return http.StatusInternalServerError, map[string]string{"error": err.Error()}
+		return http.StatusInternalServerError, errorResponse{ExitCode: 2, Error: err.Error()}
 	}
 	result, err := run(ctx, cfg, deps)
 	if err != nil {

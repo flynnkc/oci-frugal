@@ -22,20 +22,23 @@ type Controller interface {
 
 // Result records planning and submission separately from asynchronous completion.
 type Result struct {
-	Region     string           `json:"region"`
-	DryRun     bool             `json:"dry_run"`
-	StartedAt  time.Time        `json:"started_at"`
-	FinishedAt time.Time        `json:"finished_at"`
-	Resources  []ResourceResult `json:"resources"`
-	Error      string           `json:"error,omitempty"`
+	Region      string           `json:"region"`
+	DryRun      bool             `json:"dry_run"`
+	StartedAt   time.Time        `json:"started_at"`
+	FinishedAt  time.Time        `json:"finished_at"`
+	SearchItems int              `json:"search_items"`
+	Resources   []ResourceResult `json:"resources"`
+	Error       string           `json:"error,omitempty"`
 }
 type ResourceResult struct {
-	ID         string              `json:"id"`
-	Type       string              `json:"type"`
-	Action     string              `json:"action"`
-	Status     string              `json:"status"`
-	Operations []handler.Operation `json:"operations,omitempty"`
-	Error      string              `json:"error,omitempty"`
+	ID          string              `json:"id"`
+	Type        string              `json:"type"`
+	Action      string              `json:"action"`
+	Status      string              `json:"status"`
+	Reason      string              `json:"planning_reason,omitempty"`
+	ScheduleKey string              `json:"schedule_key,omitempty"`
+	Operations  []handler.Operation `json:"operations,omitempty"`
+	Error       string              `json:"error,omitempty"`
 }
 
 type ControllerOpts struct {

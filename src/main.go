@@ -18,16 +18,6 @@ import (
 	"github.com/flynnkc/oci-frugal/src/pkg/scheduler"
 )
 
-type report struct {
-	Shutdown   string              `json:"shutdown"`
-	DryRun     bool                `json:"dry_run"`
-	Phase      string              `json:"phase"`
-	StartedAt  time.Time           `json:"started_at"`
-	FinishedAt time.Time           `json:"finished_at"`
-	Regions    []controller.Result `json:"regions"`
-	Error      string              `json:"error,omitempty"`
-}
-
 type dependencies struct {
 	regions    func(context.Context, *configuration.Configuration) ([]string, error)
 	controller func(controller.ControllerOpts) (controller.Controller, error)
@@ -64,15 +54,12 @@ func command(
 		writeCommandError(out, errOut, err)
 		return 2
 	}
-	result, err := run(ctx, cfg, deps)
+	result, _ := run(ctx, cfg, deps)
 	if outputErr := writeJSON(out, result); outputErr != nil {
 		fmt.Fprintln(errOut, outputErr)
 		return 1
 	}
-	if err != nil {
-		return 1
-	}
-	return 0
+	return result.ExitCode
 }
 
 func writeJSON(out io.Writer, value any) error {
@@ -82,8 +69,7 @@ func writeJSON(out io.Writer, value any) error {
 }
 
 func writeCommandError(out, errOut io.Writer, commandErr error) {
-	errorResponse := map[string]string{"error": commandErr.Error()}
-	if outputErr := writeJSON(out, errorResponse); outputErr != nil {
+	if outputErr := writeJSON(out, errorResponse{ExitCode: 2, Error: commandErr.Error()}); outputErr != nil {
 		// Use diagnostics if writing the structured error to stdout fails.
 		fmt.Fprintln(errOut, outputErr)
 	}
@@ -106,22 +92,33 @@ func run(
 	}
 	finish := func(err error) (report, error) {
 		r.FinishedAt = time.Now().UTC()
+		r.Summary = summarize(r.Regions)
 		if err != nil {
+			r.ExitCode = 1
 			r.Error = err.Error()
 		}
 		return r, err
 	}
 	log := cfg.MakeLog()
-	log.Info("Run started", "dry_run", cfg.DryRun(), "timeout", cfg.Timeout(), "timezone", cfg.Timezone().String())
+	log.Info("Run started", "dry_run", cfg.DryRun(), "timeout", cfg.Timeout(), "timezone", cfg.Timezone().String(),
+		"schedule_time", r.StartedAt.In(cfg.Timezone()), "tag_namespace", *cfg.TagNamespace(), "action_filter", cfg.Action().String())
+	defer func() {
+		level, message := slog.LevelInfo, "Run finished"
+		if r.Error != "" {
+			level, message = slog.LevelError, "Run failed"
+		}
+		log.Log(ctx, level, message, "phase", r.Phase, "exit_code", r.ExitCode,
+			"elapsed", r.FinishedAt.Sub(r.StartedAt), "regions", r.Summary.Regions,
+			"failed_regions", r.Summary.FailedRegions, "search_items", r.Summary.SearchItems,
+			"resources", r.Summary.Resources.Total, "operations", r.Summary.Operations.Total,
+			"skipped_resources", r.Summary.Resources.Skipped, "failed_resources", r.Summary.Resources.Failed,
+			"planned_operations", r.Summary.Operations.Planned, "noop_operations", r.Summary.Operations.Noop,
+			"submitted_operations", r.Summary.Operations.Submitted,
+			"failed_operations", r.Summary.Operations.Failed, "uncertain_submissions", r.Summary.UncertainSubmissions,
+			"error", r.Error)
+	}()
 	stopProgress := startProgress(ctx, log, 15*time.Second)
 	defer stopProgress()
-	defer func() {
-		if r.Error != "" {
-			log.Error("Run failed", "phase", r.Phase, "error", r.Error)
-		} else {
-			log.Info("Run finished", "phase", r.Phase, "elapsed", time.Since(r.StartedAt))
-		}
-	}()
 	regions := deps.scope
 	if len(regions) == 0 && *cfg.Region() != "" {
 		regions = []string{*cfg.Region()}
@@ -186,6 +183,9 @@ func run(
 			log.Info("Region planning finished", "region", region, "resources", len(r.Regions[i].Resources), "elapsed", time.Since(started), "error", err)
 			if err != nil {
 				errs[i] = fmt.Errorf("%s: %w", region, err)
+				if r.Regions[i].Error == "" {
+					r.Regions[i].Error = err.Error()
+				}
 			}
 		}()
 	}
@@ -223,6 +223,9 @@ func run(
 			log.Info("Region execution finished", "region", regions[i], "elapsed", time.Since(started), "error", err)
 			if err != nil {
 				errs[i] = fmt.Errorf("%s: %w", regions[i], err)
+				if r.Regions[i].Error == "" {
+					r.Regions[i].Error = err.Error()
+				}
 			}
 		}()
 	}

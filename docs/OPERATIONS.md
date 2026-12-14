@@ -30,8 +30,10 @@ For an explicitly authorized sandbox target (replace example values):
 /tmp/oci-frugal -dry-run -region us-ashburn-1 -tz America/New_York -tag PilotSchedule -timeout 10m
 ```
 
-This authenticates and reads OCI. Inspect the entire JSON report: resource IDs,
-actions, all DB node operations, skipped resources, errors and expected inventory.
+This authenticates and reads OCI. Check for `exit_code: 0` and `phase: dry_run`.
+Review the summary for search items, reported resources and operation outcomes.
+Inspect the resource IDs, selected schedule keys, planning reasons and DB node
+operations against the approved inventory.
 Discovery is not proof that all intended resources were visible. Compare against
 an independently approved inventory. Fix all planning failures before execution.
 
@@ -88,8 +90,8 @@ Before upgrading an existing function that relied on its local region, set
 
 The handler returns compact JSON. HTTP gateway invocations use status 500 for
 configuration or run failures. For direct and scheduled invocations, alert on
-the JSON `error` field as well as platform errors. The Go FDK can deliver an error
-report as a successful transport response. Function reports omit resources
+a nonzero JSON `exit_code`, the `error` field, and platform errors. The Go FDK
+can deliver an error report as a successful transport response. Function reports omit resources
 without the selected schedule tag namespace.
 
 The function starts its work deadline before configuration and authentication.

@@ -40,7 +40,8 @@ func TestFunctionRejectsInvalidRegionBeforeAuth(t *testing.T) {
 	env := func(key string) (string, bool) { return "", key == "FRUGAL_REGIONS" }
 	status, body := invokeFunction(context.Background(), env, io.Discard, dependencies{})
 	assert.Equal(t, http.StatusInternalServerError, status)
-	assert.Contains(t, body.(map[string]string)["error"], "distinct full OCI region names")
+	assert.Equal(t, 2, body.(errorResponse).ExitCode)
+	assert.Contains(t, body.(errorResponse).Error, "distinct full OCI region names")
 }
 
 func TestFunctionRegionSelection(t *testing.T) {
@@ -110,11 +111,14 @@ func TestFunctionRegionSelection(t *testing.T) {
 			require.True(t, ok, "expected a run report, got %v", body)
 			if tc.discoverErr != nil {
 				assert.Equal(t, http.StatusInternalServerError, status)
+				assert.Equal(t, 1, result.ExitCode)
 				assert.Equal(t, tc.discoverErr.Error(), result.Error)
 				assert.Empty(t, result.Regions)
 				return
 			}
 			assert.Equal(t, http.StatusOK, status)
+			assert.Zero(t, result.ExitCode)
+			assert.Equal(t, len(tc.want), result.Summary.Regions)
 			assert.Equal(t, "dry_run", result.Phase)
 			var regions []string
 			for _, region := range result.Regions {

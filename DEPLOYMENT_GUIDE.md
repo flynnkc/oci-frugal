@@ -331,9 +331,9 @@ configured for the sandbox, use the following command with the application name.
 fn invoke 'your-sandbox-application' oci-frugal < /dev/null
 ```
 
-Confirm that the JSON reports `"phase":"dry_run"` and review the resource IDs,
-actions, and planned operations against the approved inventory. Check the JSON
-`error` field even when the invocation transport succeeds. A dry run
+Confirm that the JSON reports `"phase":"dry_run"` and `"exit_code":0`. Use the
+summary, resource decisions and planned operations to compare with the approved
+inventory. Check the body even when the invocation transport succeeds. A dry run
 authenticates and reads OCI resources. [OCI invocation options](https://docs.oracle.com/en-us/iaas/Content/Functions/Tasks/functionsinvokingfunctions.htm)
 
 Measure end-to-end time for cold and warm runs at peak scope. Dry runs measure

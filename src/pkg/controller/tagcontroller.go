@@ -124,7 +124,16 @@ func (tc *TagController) Search(
 	ctx context.Context,
 	query string,
 ) (rs.ResourceSummaryCollection, error) {
+	collection, _, err := tc.searchResources(ctx, query)
+	return collection, err
+}
+
+func (tc *TagController) searchResources(
+	ctx context.Context,
+	query string,
+) (rs.ResourceSummaryCollection, int, error) {
 	collection := rs.ResourceSummaryCollection{Items: make([]rs.ResourceSummary, 0)}
+	searchItems := 0
 	req := rs.SearchResourcesRequest{
 		SearchDetails: rs.StructuredSearchDetails{
 			Query: common.String(query),
@@ -143,8 +152,9 @@ func (tc *TagController) Search(
 			},
 		)
 		if err != nil {
-			return collection, err
+			return collection, searchItems, err
 		}
+		searchItems += len(resp.Items)
 		tc.logger().Debug("Resource discovery page received", "region", tc.region, "items", len(resp.Items))
 		for _, item := range resp.Items {
 			if item.ResourceType != nil && !handler.Supported(*item.ResourceType) {
@@ -152,6 +162,9 @@ func (tc *TagController) Search(
 			}
 			if tc.taggedOnly {
 				if _, ok := item.DefinedTags[tc.tagNamespace]; !ok {
+					tc.logger().Debug("Resource scheduling decision", "region", tc.region,
+						"resource_id", value(item.Identifier), "type", value(item.ResourceType),
+						"action", "none", "status", "skipped", "reason", "missing_schedule_namespace")
 					continue
 				}
 			}
@@ -168,12 +181,12 @@ func (tc *TagController) Search(
 			break
 		}
 		if pages[*resp.OpcNextPage] {
-			return collection, fmt.Errorf("repeated resource search pagination token")
+			return collection, searchItems, fmt.Errorf("repeated resource search pagination token")
 		}
 		pages[*resp.OpcNextPage] = true
 		req.Page = resp.OpcNextPage
 	}
-	return collection, nil
+	return collection, searchItems, nil
 }
 
 // Plan performs read-only discovery and validation. Any planning error prevents
@@ -185,13 +198,15 @@ func (tc *TagController) Plan(ctx context.Context) (Result, error) {
 		StartedAt: time.Now().UTC(),
 		Resources: make([]ResourceResult, 0),
 	}
-	collection, err := tc.Search(ctx, QUERY)
+	collection, searchItems, err := tc.searchResources(ctx, QUERY)
+	result.SearchItems = searchItems
 	if err != nil {
 		result.Error = err.Error()
 		result.FinishedAt = time.Now().UTC()
 		return result, err
 	}
-	tc.logger().Info("Regional discovery finished", "candidates", len(collection.Items), "elapsed", time.Since(result.StartedAt))
+	tc.logger().Info("Regional discovery finished", "search_items", searchItems, "candidates", len(collection.Items), "elapsed", time.Since(result.StartedAt))
+	log := tc.logger()
 	result.Resources = make([]ResourceResult, len(collection.Items))
 	parallel(len(collection.Items), func(i int) {
 		item := collection.Items[i]
@@ -201,47 +216,78 @@ func (tc *TagController) Plan(ctx context.Context) (Result, error) {
 			Action: "none",
 			Status: "skipped",
 		}
-		tc.logger().Debug("Resource planning started", "region", tc.region, "resource_id", r.ID, "type", r.Type)
 		defer func() {
 			result.Resources[i] = r
-			tc.logger().Debug("Resource planning finished", "region", tc.region, "resource_id", r.ID, "action", r.Action, "status", r.Status, "error", r.Error)
+			level := slog.LevelInfo
+			if r.Reason == "missing_schedule_namespace" {
+				level = slog.LevelDebug
+			}
+			log.Log(ctx, level, "Resource scheduling decision", "region", tc.region,
+				"resource_id", r.ID, "type", r.Type, "schedule_key", r.ScheduleKey,
+				"action", r.Action, "status", r.Status, "reason", r.Reason,
+				"operations", len(r.Operations), "error", r.Error)
+			for _, op := range r.Operations {
+				log.Debug("Operation planned", "region", tc.region, "resource_id", op.ID,
+					"parent_id", op.ParentID, "type", op.Type, "state", op.State,
+					"action", op.Action, "status", op.Status)
+			}
 		}()
-		fail := func(err error) { r.Status = "failed"; r.Error = err.Error() }
+		fail := func(reason string, err error) {
+			r.Status, r.Reason, r.Error = "failed", reason, err.Error()
+		}
 		if err := ctx.Err(); err != nil {
-			fail(err)
+			fail("canceled", err)
 			return
 		}
 		tags, ok := item.DefinedTags[tc.tagNamespace]
 		if !ok {
+			r.Reason = "missing_schedule_namespace"
 			return
 		}
 		if r.ID == "" || r.Type == "" {
-			fail(fmt.Errorf("resource ID and type are required"))
+			fail("invalid_resource", fmt.Errorf("resource ID and type are required"))
 			return
 		}
-		a, err := tc.scheduler.Evaluate(tags)
+		var a action.Action
+		var err error
+		noActionReason := "schedule_no_action"
+		if evaluator, ok := tc.scheduler.(interface {
+			EvaluateTags(any) (action.Action, string, error)
+		}); ok {
+			a, r.ScheduleKey, err = evaluator.EvaluateTags(tags)
+			if r.ScheduleKey == "" {
+				noActionReason = "no_applicable_schedule"
+			}
+		} else {
+			a, err = tc.scheduler.Evaluate(tags)
+		}
 		if err != nil {
-			fail(err)
+			fail("invalid_schedule", err)
 			return
 		}
 		r.Action = a.String()
 		if !action.Compare(tc.action, a) {
+			r.Reason = "action_filtered"
+			if a == action.NULL_ACTION {
+				r.Reason = noActionReason
+			}
 			return
 		}
 		if !handler.Supported(r.Type) {
-			fail(fmt.Errorf("unsupported resource type %q", r.Type))
+			fail("unsupported_resource", fmt.Errorf("unsupported resource type %q", r.Type))
 			return
 		}
 		ops, err := tc.handler.Plan(ctx, task.NewTask(a, item))
 		if err != nil {
-			fail(err)
+			fail("operation_planning_failed", err)
 			return
 		}
 		r.Operations = ops
-		r.Status = "noop"
+		r.Status, r.Reason = "noop", "no_power_change_needed"
 		for _, op := range ops {
 			if op.Status == "planned" {
-				r.Status = "planned"
+				r.Status, r.Reason = "planned", "power_change_planned"
+				break
 			}
 		}
 	})

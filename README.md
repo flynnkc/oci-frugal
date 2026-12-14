@@ -179,9 +179,17 @@ Exit codes are:
 All regions are planned before execution begins. A discovery or planning error in any
 region blocks all writes, with report phase `blocked`. A successful dry run has phase
 `dry_run`. Execution has phase `execution`; the top-level `error` and exit code identify
-failures.
+failures. The JSON `exit_code` uses the same values for the CLI and OCI Functions.
+Functions callers can check it in the response body, including scheduled invocations.
 
-Each resource records its action, status, operations, and any error. DB node operations
+Run reports include a `summary` with region and failure counts, raw Resource Search
+items, resource and operation totals by status, and uncertain submissions. Search
+items include duplicate and filtered matches. Resource and operation totals count
+the entries retained in the report, including partial results on failed runs.
+
+Each resource records its action, status, operations, and any error. The
+`schedule_key` identifies the selected tag key when available, and
+`planning_reason` explains the planning decision. DB node operations
 include their parent DB system ID. Statuses are `skipped`, `planned`, `noop`,
 `submitted`, and `failed`. `planned` operations in a blocked report were **not
 executed**. A failed resource can include both submitted and failed node operations, so
@@ -266,11 +274,12 @@ See [SECURITY.md](SECURITY.md) for credential handling and private reporting.
 
 ### Execution progress
 
-Use `-v debug` (or `FRUGAL_LOG_LEVEL=debug`) for discovery-page progress,
-resource planning decisions, operation outcomes and a heartbeat every 15 seconds
-while the run is active. Info level reports run and regional phase boundaries;
-warn/error levels suppress routine progress. Diagnostics go to stderr immediately,
-while stdout remains the final JSON report. For example:
+At the default info level, logs show each scheduling decision for resources with
+the selected namespace, including the tag key, action and reason. The final log
+includes the exit code and run counts. Use `-v debug` (or
+`FRUGAL_LOG_LEVEL=debug`) for discovery pages, untagged skips, per-operation details
+and the 15-second heartbeat. Diagnostics go to stderr and stdout contains the
+final JSON report.
 
 ```sh
 /tmp/oci-frugal -dry-run -region us-ashburn-1 -tz America/New_York -v debug > report.json
@@ -278,4 +287,4 @@ while stdout remains the final JSON report. For example:
 
 The heartbeat indicates the process is active, including while waiting on rate
 limits or SDK responses; it does not indicate cloud operation completion. Debug
-logs contain resource identifiers and should be handled as infrastructure metadata.
+and info logs contain resource identifiers and should be handled as infrastructure metadata.

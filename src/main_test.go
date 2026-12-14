@@ -20,7 +20,8 @@ import (
 )
 
 type fakeController struct {
-	region string
+	region      string
+	searchItems int
 	// Regions run concurrently, so counters must be safe to read from callbacks.
 	plans, executes, closes atomic.Int32
 	planErr, executeErr     error
@@ -30,7 +31,7 @@ type fakeController struct {
 
 func (c *fakeController) Plan(context.Context) (controller.Result, error) {
 	c.plans.Add(1)
-	r := controller.Result{Region: c.region, DryRun: true, Resources: c.resources}
+	r := controller.Result{Region: c.region, DryRun: true, Resources: c.resources, SearchItems: c.searchItems}
 	if c.planErr != nil {
 		r.Error = c.planErr.Error()
 	}
@@ -201,6 +202,7 @@ func TestCommandExitCodesAndJSON(t *testing.T) {
 				"output not JSON: %s",
 				out.String(),
 			)
+			assert.Equal(t, float64(tt.code), result["exit_code"])
 		}
 	}
 }
@@ -285,13 +287,22 @@ func TestCommandProgressDiagnostics(t *testing.T) {
 			var out, diagnostics bytes.Buffer
 			deps := dependencies{controller: func(opts controller.ControllerOpts) (controller.Controller, error) {
 				opts.LogFunc().Debug("mock discovery progress")
-				return &fakeController{region: "test"}, nil
+				return &fakeController{region: "test", searchItems: 4, resources: []controller.ResourceResult{
+					{Status: "skipped"},
+					{Status: "planned", Operations: []handler.Operation{{Status: "noop"}, {Status: "planned"}}},
+				}}, nil
 			}}
 			code := command(context.Background(), []string{"-dry-run", "-region", "test", "-v", level}, noEnv, &out, &diagnostics, deps)
 			require.Equal(t, 0, code)
 			var result report
 			require.NoError(t, json.Unmarshal(out.Bytes(), &result))
 			assert.Equal(t, "dry_run", result.Phase)
+			assert.Zero(t, result.ExitCode)
+			assert.Equal(t, runSummary{
+				Regions: 1, SearchItems: 4,
+				Resources:  outcomeCounts{Total: 2, Skipped: 1, Planned: 1},
+				Operations: outcomeCounts{Total: 2, Planned: 1, Noop: 1},
+			}, result.Summary)
 			logs := diagnostics.String()
 			if level == "warn" {
 				assert.Empty(t, logs)
@@ -301,9 +312,28 @@ func TestCommandProgressDiagnostics(t *testing.T) {
 			assert.Contains(t, logs, "Region planning started")
 			assert.Contains(t, logs, "Region planning finished")
 			assert.Contains(t, logs, "Run finished")
+			assert.Contains(t, logs, "exit_code=0")
+			assert.Contains(t, logs, "search_items=4")
 			assert.Equal(t, level == "debug", strings.Contains(logs, "mock discovery progress"))
 		})
 	}
+}
+
+func TestSummaryKeepsPartialOperationOutcomes(t *testing.T) {
+	result := summarize([]controller.Result{
+		{SearchItems: 3, Error: "partial failure", Resources: []controller.ResourceResult{{
+			Status: "failed",
+			Operations: []handler.Operation{
+				{Status: "submitted"}, {Status: "failed", Submission: "uncertain"},
+			},
+		}}},
+		{SearchItems: 2},
+	})
+	assert.Equal(t, runSummary{
+		Regions: 2, FailedRegions: 1, SearchItems: 5, UncertainSubmissions: 1,
+		Resources:  outcomeCounts{Total: 1, Failed: 1},
+		Operations: outcomeCounts{Total: 2, Submitted: 1, Failed: 1},
+	}, result)
 }
 
 type progressWriter struct{ messages chan string }

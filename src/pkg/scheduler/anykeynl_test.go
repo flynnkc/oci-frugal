@@ -131,6 +131,9 @@ func TestTimezoneAndPrecedence(t *testing.T) {
 		got, err := s.ActiveSchedule(tags)
 		require.NoError(t, err, "key %s", key)
 		assert.Equal(t, want, got, "key %s", key)
+		_, selected, err := s.EvaluateTags(tags)
+		require.NoError(t, err)
+		assert.Equal(t, key, selected)
 		delete(tags, key)
 	}
 }
