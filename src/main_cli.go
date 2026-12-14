@@ -8,9 +8,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/flynnkc/oci-frugal/src/pkg/configuration"
 	"github.com/flynnkc/oci-frugal/src/pkg/controller"
-	"github.com/flynnkc/oci-frugal/src/pkg/id"
 )
 
 func main() {
@@ -24,12 +22,4 @@ func main() {
 	code := command(ctx, os.Args[1:], os.LookupEnv, os.Stdout, os.Stderr, deps)
 	stop()
 	os.Exit(code)
-}
-
-func subscribedRegions(ctx context.Context, cfg *configuration.Configuration) ([]string, error) {
-	client, err := id.NewIdentityClient(cfg.Provider())
-	if err != nil {
-		return nil, err
-	}
-	return client.GetRegions(ctx)
 }

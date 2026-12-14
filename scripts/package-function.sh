@@ -25,13 +25,13 @@ if [ "$architecture" = multi ]; then
     mkdir "$staging/fn-arch-x86" "$staging/fn-arch-arm"
     build_function amd64 "$staging/fn-arch-x86/func"
     build_function arm64 "$staging/fn-arch-arm/func"
-    set -- fn-arch-x86/func fn-arch-arm/func
+    set -- fn-arch-x86 fn-arch-arm
 else
     build_function "$architecture" "$staging/func"
     set -- func
 fi
 
-(cd "$staging" && zip -q function.zip "$@")
+(cd "$staging" && zip -qr function.zip "$@")
 archive="bin/oci-frugal-function-$architecture.zip"
 mv "$staging/function.zip" "$archive"
 printf 'Created %s\n' "$archive"

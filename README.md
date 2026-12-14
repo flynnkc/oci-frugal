@@ -73,18 +73,27 @@ Scheduling never creates namespaces or tag definitions automatically.
 Build a code-only OCI Functions archive for your application's architecture.
 
 ```sh
-make function-archive FUNCTION_ARCH=arm64
+make function-archive FUNCTION_ARCH=multi
 ```
 
-Use `amd64` for x86 or `multi` for a multi-architecture application. Upload the
-resulting ZIP from `bin/` with **Create from archive** and select runtime `ol9`.
+Use `multi` for a multi-architecture application, `arm64` for an ARM-only
+application, or `amd64` for an x86-only application. Check the architecture on
+the OCI Functions application details page. Upload the matching ZIP from
+`bin/` with **Create from archive** and select runtime `ol9`.
 
 The function uses resource principal authentication and defaults to dry-run.
 Set `FRUGAL_DRY_RUN=false` to enable request submission after validating the
-target. Set `FRUGAL_REGIONS` to a comma-separated list of full OCI region names
-to plan multiple regions in one invocation. The fallback is `FRUGAL_REGION`,
-then the function's own region. The function takes its settings from the
-environment and ignores the invocation payload.
+target. By default, the function discovers and plans all ready subscribed
+regions in the tenancy. Set `FRUGAL_REGIONS` to a comma-separated list of full
+OCI region names to limit the run. The existing `FRUGAL_REGION` override still
+applies when `FRUGAL_REGIONS` is unset. See the [region discovery IAM policy](DEPLOYMENT_GUIDE.md#grant-region-discovery)
+for the all-regions default. The function takes its settings from the environment
+and ignores the invocation payload.
+
+Functions defaults to the `UTC` schedule timezone and the `Schedule` tag
+namespace. Its regional limiter defaults to five HTTP attempts per second
+with a burst of ten. Use `FRUGAL_TIMEZONE`, `FRUGAL_TAG_NAMESPACE`,
+`FRUGAL_RATE`, and `FRUGAL_BURST` to override these settings.
 
 The application allows up to 275 seconds of work, shortened by
 `FRUGAL_TIMEOUT` or the invocation deadline. It budgets the execution phase
@@ -95,8 +104,9 @@ validation workflow.
 ## Schedule tags
 
 Create a defined tag namespace named `Schedule` (or set `-tag`). Within it, create the
-tag keys you use. Hourly values have exactly 24 comma-separated tokens, indexed from
-midnight in the selected timezone:
+tag keys you use. The [deployment helper](DEPLOYMENT_GUIDE.md#create-the-schedule-namespace-and-keys)
+can create the namespace and key definitions. Hourly values have exactly 24
+comma-separated tokens, indexed from midnight in the selected timezone:
 
 - `0`: power off.
 - `1`: power on.
@@ -126,9 +136,9 @@ outside 1–31, and malformed pairs are errors. Resources without the namespace,
 an applicable schedule, or with `*` for the current hour are skipped.
 
 One instant is captured at the start of a run and evaluated in the configured timezone
-for every region, including daylight saving time. The default is the host's local
-timezone; regions do not select their own timezones. Run separate scoped invocations if
-regions need different schedules.
+for every region, including daylight saving time when applicable. The CLI defaults
+to the host's local timezone and OCI Functions defaults to UTC. Run separate scoped
+invocations if regions need different schedules.
 
 ## Flags and environment
 
@@ -188,8 +198,9 @@ deleted, and unknown states return errors instead of sending conflicting request
 Execution continues collecting other resource/node outcomes after individual failures;
 previously accepted writes cannot be rolled back.
 
-There are eight workers and one shared request limiter per region. The default is
-**2 HTTP attempts/second with a burst of 4**, refilling one token every 500 ms.
+There are eight workers and one shared request limiter per region. The CLI
+defaults to **2 HTTP attempts/second with a burst of 4**. OCI Functions
+defaults to **5 HTTP attempts/second with a burst of 10**.
 Use `-rate` / `FRUGAL_RATE` and `-burst` / `FRUGAL_BURST` to tune the budget;
 flags override environment values. Rates must be finite and positive with a
 representable refill interval, and bursts must be positive integers.

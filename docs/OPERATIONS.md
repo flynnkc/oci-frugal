@@ -79,6 +79,13 @@ dependency ordering belong to the platform engineer and invoking workflow.
 See the [deployment guide](../DEPLOYMENT_GUIDE.md) for packaging, configuration,
 and scheduling.
 
+Set `FRUGAL_REGIONS` to the approved list for a region-scoped pilot. With both
+`FRUGAL_REGIONS` and `FRUGAL_REGION` unset, the function discovers all ready
+subscribed regions and needs the tenancy-level subscription lookup grant.
+Before upgrading an existing function that relied on its local region, set
+`FRUGAL_REGIONS` to that region to retain its scope.
+[Region discovery IAM policy](../DEPLOYMENT_GUIDE.md#grant-region-discovery)
+
 The handler returns compact JSON. HTTP gateway invocations use status 500 for
 configuration or run failures. For direct and scheduled invocations, alert on
 the JSON `error` field as well as platform errors. The Go FDK can deliver an error
@@ -88,6 +95,9 @@ without the selected schedule tag namespace.
 The function starts its work deadline before configuration and authentication.
 It reserves five seconds before a shorter platform deadline for returning the
 report, and caps work at 275 seconds even if the platform allows more time.
+The default regional limiter permits five HTTP attempts per second with a
+burst of ten. Set `FRUGAL_RATE` and `FRUGAL_BURST` from sandbox measurements
+for the approved workload.
 After all regions finish planning, it estimates time at the configured regional
 rate without crediting unused burst tokens. It budgets two attempts for each
 planned write and one for each planned no-op recheck, plus five seconds for the

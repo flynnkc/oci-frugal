@@ -14,6 +14,7 @@ import (
 
 	"github.com/flynnkc/oci-frugal/src/pkg/configuration"
 	"github.com/flynnkc/oci-frugal/src/pkg/controller"
+	"github.com/flynnkc/oci-frugal/src/pkg/id"
 	"github.com/flynnkc/oci-frugal/src/pkg/scheduler"
 )
 
@@ -32,6 +33,14 @@ type dependencies struct {
 	controller func(controller.ControllerOpts) (controller.Controller, error)
 	function   bool
 	scope      []string
+}
+
+func subscribedRegions(ctx context.Context, cfg *configuration.Configuration) ([]string, error) {
+	client, err := id.NewIdentityClient(cfg.Provider())
+	if err != nil {
+		return nil, err
+	}
+	return client.GetRegions(ctx)
 }
 
 func command(

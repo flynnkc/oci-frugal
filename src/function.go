@@ -14,11 +14,14 @@ import (
 	"github.com/flynnkc/oci-frugal/src/pkg/configuration"
 	"github.com/flynnkc/oci-frugal/src/pkg/controller"
 	"github.com/fnproject/fdk-go"
+	"github.com/oracle/oci-go-sdk/v65/common"
 )
 
 const (
 	functionWorkLimit = 275 * time.Second
 	functionReplyTime = 5 * time.Second
+	functionRate      = "5"
+	functionBurst     = "10"
 )
 
 var regionName = regexp.MustCompile(`^[a-z]+(-[a-z0-9]+)+-[0-9]+$`)
@@ -28,9 +31,12 @@ func serveFunction(ctx context.Context) {
 }
 
 func functionHandler(ctx context.Context, _ io.Reader, out io.Writer) {
-	deps := dependencies{controller: func(opts controller.ControllerOpts) (controller.Controller, error) {
-		return controller.NewTagController(opts)
-	}}
+	deps := dependencies{
+		regions: subscribedRegions,
+		controller: func(opts controller.ControllerOpts) (controller.Controller, error) {
+			return controller.NewTagController(opts)
+		},
+	}
 	status, body := invokeFunction(ctx, os.LookupEnv, os.Stderr, deps)
 	fdk.SetHeader(out, "Content-Type", "application/json")
 	fdk.WriteStatus(out, status)
@@ -69,6 +75,15 @@ func invokeFunction(
 	if _, ok := env("FRUGAL_DRY_RUN"); !ok {
 		opts.DryRun = true
 	}
+	if opts.Timezone == nil {
+		opts.Timezone = common.String("UTC")
+	}
+	if opts.Rate == nil {
+		opts.Rate = common.String(functionRate)
+	}
+	if opts.Burst == nil {
+		opts.Burst = common.String(functionBurst)
+	}
 	principal := configuration.RESOURCEPRINCIPAL
 	opts.Principal = &principal
 	opts.LogWriter = log
@@ -89,7 +104,7 @@ func functionRegions(env func(string) (string, bool)) ([]string, error) {
 		regions, ok = env("FRUGAL_REGION")
 	}
 	if !ok {
-		regions, _ = env("OCI_RESOURCE_PRINCIPAL_REGION")
+		return nil, nil
 	}
 	scope := strings.Split(regions, ",")
 	seen := make(map[string]bool, len(scope))
