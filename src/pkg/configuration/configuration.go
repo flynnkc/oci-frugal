@@ -2,7 +2,10 @@ package configuration
 
 import (
 	"fmt"
+	"github.com/flynnkc/oci-frugal/src/pkg/ociapi"
+	"io"
 	"log/slog"
+	"strconv"
 	"strings"
 	"time"
 
@@ -20,6 +23,8 @@ const (
 	// Defaults
 	DEFAULT_NAMESPACE string = "Schedule"
 	DEFAULT_LOGLEVEL  string = "INFO"
+	DEFAULT_SHUTDOWN  string = "soft"
+	DEFAULT_TIMEOUT          = 10 * time.Minute
 
 	// Scheduler
 	NULL_SCHEDULER     string = "nullscheduler"
@@ -32,6 +37,8 @@ type LogFunc func(...any) *slog.Logger
 // Configuration is responsible for validating and storing any configuration related
 // variables. Default configurations should be set here.
 type Configuration struct {
+	rate               float64
+	burst              int
 	timezone           *time.Location               // Timezone to run script against
 	region             string                       // Region to run script on (Optional)
 	tagNamespace       string                       // Tag Namespace to use, default Schedule
@@ -42,21 +49,66 @@ type Configuration struct {
 	privateKeyPassword *string
 	logFunc            func(...any) *slog.Logger
 	logLevel           string
+	dryRun             bool
+	shutdown           string
+	timeout            time.Duration
 }
 
+// ConfigurationOpts contains unvalidated inputs shared by CLI and API callers.
+// Nil optional values receive defaults in NewConfiguration; explicit values are validated.
 type ConfigurationOpts struct {
-	LogLevel      *string // Default Info
-	Action        *string // Default All
-	TagNamespace  *string // Default Schedule
-	ConfigFile    *string // Default ~/.oci/config
-	ConfigProfile *string // Default DEFAULT
-	KeyPassword   *string // Optional
-	Principal     *string // Default API Key
-	Region        *string // Optional
-	Timezone      *string // Default local timezone
+	Rate          *string        // Requests per second per region.
+	Burst         *string        // Maximum regional burst.
+	LogWriter     io.Writer      // Optional diagnostic destination; defaults to stderr.
+	LogLevel      *string        // Default Info
+	Action        *string        // Default All
+	TagNamespace  *string        // Default Schedule
+	ConfigFile    *string        // Default ~/.oci/config
+	ConfigProfile *string        // Default DEFAULT
+	KeyPassword   *string        // Optional
+	Principal     *string        // Default API Key
+	Region        *string        // Optional
+	Timezone      *string        // Default local timezone
+	DryRun        bool           // Default false; plan without submitting power requests
+	Shutdown      *string        // Default soft; Compute shutdown policy (soft or hard)
+	Timeout       *time.Duration // Default 10 minutes for the complete run
 }
 
 func NewConfiguration(opts ConfigurationOpts) (*Configuration, error) {
+	// Execution defaults and validation belong here so all callers use the same rules.
+	rate, burst := ociapi.DefaultRate, ociapi.DefaultBurst
+	var rateErr error
+	if opts.Rate != nil {
+		rate, rateErr = strconv.ParseFloat(*opts.Rate, 64)
+		if rateErr != nil {
+			return nil, fmt.Errorf("rate: %w", rateErr)
+		}
+	}
+	if opts.Burst != nil {
+		burst, rateErr = strconv.Atoi(*opts.Burst)
+		if rateErr != nil {
+			return nil, fmt.Errorf("burst: %w", rateErr)
+		}
+	}
+	if err := ociapi.ValidateLimits(rate, burst); err != nil {
+		return nil, err
+	}
+
+	shutdown := DEFAULT_SHUTDOWN
+	if opts.Shutdown != nil {
+		shutdown = *opts.Shutdown
+	}
+	if shutdown != "soft" && shutdown != "hard" {
+		return nil, fmt.Errorf("shutdown must be soft or hard")
+	}
+	timeout := DEFAULT_TIMEOUT
+	if opts.Timeout != nil {
+		timeout = *opts.Timeout
+	}
+	if timeout <= 0 {
+		return nil, fmt.Errorf("timeout must be positive")
+	}
+
 	// Log variables
 	var logFunc LogFunc
 	if opts.LogLevel == nil {
@@ -73,9 +125,19 @@ func NewConfiguration(opts ConfigurationOpts) (*Configuration, error) {
 		case "error":
 			logFunc = StdTextLoggerError
 		default:
-			logFunc = StdTextLoggerInfo
+			return nil, fmt.Errorf("invalid log level %q", *opts.LogLevel)
 		}
 	}
+
+	// Share one handler across regional workers, including when the destination
+	// is a caller-provided writer rather than os.Stderr.
+	if opts.LogWriter != nil {
+		level := new(slog.Level)
+		_ = level.UnmarshalText([]byte(strings.ToUpper(*opts.LogLevel)))
+		logger := logFactory(opts.LogWriter, &slog.HandlerOptions{Level: *level, AddSource: *level == slog.LevelDebug}, TEXT_HANDLER)
+		logFunc = logger.With
+	}
+	logFunc().Debug("Initializing configuration and authentication")
 
 	var tz *time.Location
 	if opts.Timezone == nil {
@@ -93,6 +155,10 @@ func NewConfiguration(opts ConfigurationOpts) (*Configuration, error) {
 		opts.TagNamespace = common.String(DEFAULT_NAMESPACE)
 	}
 
+	if strings.TrimSpace(*opts.TagNamespace) == "" {
+		return nil, fmt.Errorf("tag namespace cannot be empty")
+	}
+
 	var act action.Action
 	if opts.Action == nil {
 		act = action.ALL
@@ -105,7 +171,7 @@ func NewConfiguration(opts ConfigurationOpts) (*Configuration, error) {
 		case "off":
 			act = action.OFF
 		default:
-			act = action.ALL
+			return nil, fmt.Errorf("invalid action %q: expected all, on, or off", *opts.Action)
 		}
 	}
 
@@ -145,9 +211,9 @@ func NewConfiguration(opts ConfigurationOpts) (*Configuration, error) {
 		default:
 			err = fmt.Errorf("invalid principal type %s", *opts.Principal)
 		}
-		if err != nil {
-			return nil, fmt.Errorf("error building configuration provider: %w", err)
-		}
+	}
+	if err != nil {
+		return nil, fmt.Errorf("error building configuration provider: %w", err)
 	}
 
 	// Define region
@@ -157,6 +223,7 @@ func NewConfiguration(opts ConfigurationOpts) (*Configuration, error) {
 	}
 
 	o := Configuration{
+		rate: rate, burst: burst,
 		timezone:           tz,
 		region:             *opts.Region,
 		tagNamespace:       *opts.TagNamespace,
@@ -167,6 +234,9 @@ func NewConfiguration(opts ConfigurationOpts) (*Configuration, error) {
 		privateKeyPassword: opts.KeyPassword,
 		logFunc:            logFunc,
 		logLevel:           *opts.LogLevel,
+		dryRun:             opts.DryRun,
+		shutdown:           shutdown,
+		timeout:            timeout,
 	}
 
 	return &o, nil
@@ -215,3 +285,21 @@ func (c *Configuration) MakeLog(v ...any) *slog.Logger {
 func (c *Configuration) LogLevel() string {
 	return c.logLevel
 }
+
+// DryRun reports whether execution should stop after read-only planning.
+func (c *Configuration) DryRun() bool {
+	return c.dryRun
+}
+
+// Shutdown returns the Compute shutdown policy: soft or hard.
+func (c *Configuration) Shutdown() string {
+	return c.shutdown
+}
+
+// Timeout bounds the complete run, independently of any HTTP request timeout.
+func (c *Configuration) Timeout() time.Duration {
+	return c.timeout
+}
+
+func (c *Configuration) Rate() float64 { return c.rate }
+func (c *Configuration) Burst() int    { return c.burst }
