@@ -94,6 +94,14 @@ a nonzero JSON `exit_code`, the `error` field, and platform errors. The Go FDK
 can deliver an error report as a successful transport response. Function reports omit resources
 without the selected schedule tag namespace.
 
+If the regional discovery log shows Search items and zero candidates, check
+`tag_namespace` and the counts for unsupported types and missing namespaces.
+With `FRUGAL_LOG_LEVEL=debug`, match the instance OCID against the
+**Resource excluded during discovery** logs. These show the reason and, for
+namespace mismatches, the defined namespaces and free-form tag keys returned
+by Resource Search. If the OCID is absent from the Search results, verify the
+region and the function principal's visibility into the instance compartment.
+
 The function starts its work deadline before configuration and authentication.
 It reserves five seconds before a shorter platform deadline for returning the
 report, and caps work at 275 seconds even if the platform allows more time.

@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -128,12 +130,17 @@ func (tc *TagController) Search(
 	return collection, err
 }
 
+type discoveryCounts struct {
+	items, unsupported, missingNamespace, duplicates int
+}
+
 func (tc *TagController) searchResources(
 	ctx context.Context,
 	query string,
-) (rs.ResourceSummaryCollection, int, error) {
+) (rs.ResourceSummaryCollection, discoveryCounts, error) {
 	collection := rs.ResourceSummaryCollection{Items: make([]rs.ResourceSummary, 0)}
-	searchItems := 0
+	var counts discoveryCounts
+	log := tc.logger()
 	req := rs.SearchResourcesRequest{
 		SearchDetails: rs.StructuredSearchDetails{
 			Query: common.String(query),
@@ -144,7 +151,7 @@ func (tc *TagController) searchResources(
 	type resourceKey struct{ kind, id string }
 	ids := make(map[resourceKey]bool)
 	for {
-		tc.logger().Debug("Resource discovery page started", "region", tc.region)
+		log.Debug("Resource discovery page started", "region", tc.region)
 		resp, err := ociapi.Call(
 			ctx,
 			func(ctx context.Context) (rs.SearchResourcesResponse, error) {
@@ -152,25 +159,34 @@ func (tc *TagController) searchResources(
 			},
 		)
 		if err != nil {
-			return collection, searchItems, err
+			return collection, counts, err
 		}
-		searchItems += len(resp.Items)
-		tc.logger().Debug("Resource discovery page received", "region", tc.region, "items", len(resp.Items))
+		counts.items += len(resp.Items)
+		log.Debug("Resource discovery page received", "region", tc.region, "items", len(resp.Items))
 		for _, item := range resp.Items {
 			if item.ResourceType != nil && !handler.Supported(*item.ResourceType) {
+				counts.unsupported++
+				log.Debug("Resource excluded during discovery", "region", tc.region,
+					"resource_id", value(item.Identifier), "type", *item.ResourceType, "reason", "unsupported_type")
 				continue
 			}
 			if tc.taggedOnly {
 				if _, ok := item.DefinedTags[tc.tagNamespace]; !ok {
-					tc.logger().Debug("Resource scheduling decision", "region", tc.region,
-						"resource_id", value(item.Identifier), "type", value(item.ResourceType),
-						"action", "none", "status", "skipped", "reason", "missing_schedule_namespace")
+					counts.missingNamespace++
+					if log.Enabled(ctx, slog.LevelDebug) {
+						log.Debug("Resource excluded during discovery", "region", tc.region,
+							"resource_id", value(item.Identifier), "type", value(item.ResourceType),
+							"reason", "missing_schedule_namespace", "expected_namespace", tc.tagNamespace,
+							"defined_namespaces", slices.Sorted(maps.Keys(item.DefinedTags)),
+							"freeform_tag_keys", slices.Sorted(maps.Keys(item.FreeformTags)))
+					}
 					continue
 				}
 			}
 			if item.Identifier != nil {
 				key := resourceKey{kind: strings.ToLower(value(item.ResourceType)), id: *item.Identifier}
 				if ids[key] {
+					counts.duplicates++
 					continue
 				}
 				ids[key] = true
@@ -181,12 +197,12 @@ func (tc *TagController) searchResources(
 			break
 		}
 		if pages[*resp.OpcNextPage] {
-			return collection, searchItems, fmt.Errorf("repeated resource search pagination token")
+			return collection, counts, fmt.Errorf("repeated resource search pagination token")
 		}
 		pages[*resp.OpcNextPage] = true
 		req.Page = resp.OpcNextPage
 	}
-	return collection, searchItems, nil
+	return collection, counts, nil
 }
 
 // Plan performs read-only discovery and validation. Any planning error prevents
@@ -198,15 +214,18 @@ func (tc *TagController) Plan(ctx context.Context) (Result, error) {
 		StartedAt: time.Now().UTC(),
 		Resources: make([]ResourceResult, 0),
 	}
-	collection, searchItems, err := tc.searchResources(ctx, QUERY)
-	result.SearchItems = searchItems
+	collection, counts, err := tc.searchResources(ctx, QUERY)
+	result.SearchItems = counts.items
 	if err != nil {
 		result.Error = err.Error()
 		result.FinishedAt = time.Now().UTC()
 		return result, err
 	}
-	tc.logger().Info("Regional discovery finished", "search_items", searchItems, "candidates", len(collection.Items), "elapsed", time.Since(result.StartedAt))
 	log := tc.logger()
+	log.Info("Regional discovery finished", "region", tc.region, "tag_namespace", tc.tagNamespace,
+		"search_items", counts.items, "candidates", len(collection.Items),
+		"excluded_unsupported_type", counts.unsupported, "excluded_missing_namespace", counts.missingNamespace,
+		"duplicates", counts.duplicates, "elapsed", time.Since(result.StartedAt))
 	result.Resources = make([]ResourceResult, len(collection.Items))
 	parallel(len(collection.Items), func(i int) {
 		item := collection.Items[i]

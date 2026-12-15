@@ -4,22 +4,18 @@ set -eu
 usage() {
     cat <<'EOF'
 Usage:
-  sh scripts/deploy-policies.sh [options] workload <tenancy-ocid> <workload-scope-ocid> <policy-name> <function-dynamic-group-ocid> [service ...]
-  sh scripts/deploy-policies.sh [--apply] [--auth MODE] deployer <function-compartment-ocid> <policy-name> <group-ocid>
-  sh scripts/deploy-policies.sh [--apply] [--auth MODE] invoker <function-compartment-ocid> <policy-name> <group-or-dynamic-group-ocid> <function-ocid>
-  sh scripts/deploy-policies.sh [--apply] [--auth MODE] schedule-admin <tenancy-ocid> <policy-name> <group-ocid>
+  sh scripts/deploy-policies.sh [options] workload <tenancy-ocid> <workload-scope-ocid> <policy-name> <function-dynamic-group> [service ...]
 
-Options before any command:
+Options before workload:
   --apply                         Create the policy in OCI. Default is a local JSON preview.
   --auth MODE                     OCI CLI authentication mode, such as security_token.
-
-Workload options:
   --read-only                     Include only discovery and lifecycle reads.
   --skip-region-discovery         Omit the region-subscription grant for explicitly scoped runs.
   --pool-member-compartment OCID   Grant instance pool member access in this compartment.
   --endpoint-compartment OCID      Grant selected Data Science resources private endpoint access.
 
 Workload scope accepts a compartment OCID or the same tenancy OCID for tenancy-wide access.
+Dynamic groups accept NAME in the default domain, DOMAIN/NAME, or a dynamic group OCID.
 
 Services (defaults to all listed services):
   compute compute-pools base-database autonomous-database analytics mysql heatwave
@@ -40,13 +36,27 @@ check_ocid() {
     esac
 }
 
+dynamic_group_subject() {
+    case "$1" in
+        ocid1.*)
+            check_ocid dynamicgroup "$1"
+            printf 'dynamic-group id %s' "$1"
+            ;;
+        ''|/*|*/|*/*/*|*\'*|*\\*|*[[:cntrl:]]*)
+            fail "Provide a dynamic group name as NAME or DOMAIN/NAME."
+            ;;
+        */*) printf "dynamic-group '%s'/'%s'" "${1%%/*}" "${1#*/}" ;;
+        *) printf "dynamic-group '%s'" "$1" ;;
+    esac
+}
+
 grant() {
     if [ "$2" = "$policy_compartment" ]; then
         location=tenancy
     else
         location="compartment id $2"
     fi
-    printf 'Allow dynamic-group id %s to %s in %s%s\n' "$principal" "$1" "$location" "${3:-}"
+    printf 'Allow %s to %s in %s%s\n' "$subject" "$1" "$location" "${3:-}"
 }
 
 power() {
@@ -64,7 +74,7 @@ grant_endpoint() {
 
 workload_statements() {
     if [ "$region_discovery" = true ]; then
-        printf "Allow dynamic-group id %s to inspect tenancies in tenancy where request.operation = 'ListRegionSubscriptions'\n" "$principal"
+        printf "Allow %s to inspect tenancies in tenancy where request.operation = 'ListRegionSubscriptions'\n" "$subject"
     fi
     for service do
         case "$service" in
@@ -165,68 +175,30 @@ while [ "$#" -gt 0 ]; do
     shift
 done
 
-if [ "$#" -lt 4 ]; then
+if [ "${1:-}" != workload ] || [ "$#" -lt 5 ]; then
     usage >&2
     exit 2
 fi
 
-mode=$1
 shift
-if [ "$mode" != workload ] && {
-    [ "$read_only" = true ] || [ "$region_discovery" = false ] ||
-        [ -n "$member_compartment" ] || [ -n "$endpoint_compartment" ]
-}; then
-    fail "Workload options require the workload command."
-fi
-
 policy_compartment=$1
-case "$mode" in
-    workload)
-        [ "$#" -ge 4 ] || fail "Provide the workload policy arguments. See --help."
-        check_ocid tenancy "$policy_compartment"
-        workload_compartment=$2
-        case "$workload_compartment" in
-            "$policy_compartment") ;;
-            ocid1.tenancy.*) fail "For tenancy-wide workload access, pass the same tenancy OCID in both positions." ;;
-            *) check_ocid compartment "$workload_compartment" ;;
-        esac
-        member_compartment=${member_compartment:-$workload_compartment}
-        policy_name=$3
-        principal=$4
-        check_ocid dynamicgroup "$principal"
-        shift 4
-        if [ "$#" -eq 0 ]; then
-            set -- compute compute-pools base-database autonomous-database analytics mysql heatwave \
-                data-science-notebooks data-science-models postgresql integration container-instances goldengate
-        fi
-        policy_lines=$(workload_statements "$@")
-        ;;
-    deployer|schedule-admin)
-        [ "$#" -eq 3 ] || fail "See --help for $mode arguments."
-        policy_name=$2
-        check_ocid group "$3"
-        if [ "$mode" = deployer ]; then
-            check_ocid compartment "$policy_compartment"
-            policy_lines="Allow group id $3 to manage functions-family in compartment id $policy_compartment"
-        else
-            check_ocid tenancy "$policy_compartment"
-            policy_lines="Allow group id $3 to manage resource-schedule-family in tenancy"
-        fi
-        ;;
-    invoker)
-        [ "$#" -eq 4 ] || fail "See --help for invoker arguments."
-        check_ocid compartment "$policy_compartment"
-        policy_name=$2
-        case "$3" in
-            ocid1.dynamicgroup.*) principal_type=dynamic-group; check_ocid dynamicgroup "$3" ;;
-            *) principal_type=group; check_ocid group "$3" ;;
-        esac
-        check_ocid fnfunc "$4"
-        policy_lines="Allow $principal_type id $3 to use fn-invocation in compartment id $policy_compartment where target.function.id = '$4'"
-        ;;
-    *) fail "Unknown policy type: $mode. See --help." ;;
+check_ocid tenancy "$policy_compartment"
+workload_compartment=$2
+case "$workload_compartment" in
+    "$policy_compartment") ;;
+    ocid1.tenancy.*) fail "For tenancy-wide workload access, pass the same tenancy OCID in both positions." ;;
+    *) check_ocid compartment "$workload_compartment" ;;
 esac
+member_compartment=${member_compartment:-$workload_compartment}
+policy_name=$3
 [ -n "$policy_name" ] || fail "Provide a policy name."
+subject=$(dynamic_group_subject "$4")
+shift 4
+if [ "$#" -eq 0 ]; then
+    set -- compute compute-pools base-database autonomous-database analytics mysql heatwave \
+        data-science-notebooks data-science-models postgresql integration container-instances goldengate
+fi
+policy_lines=$(workload_statements "$@")
 command -v jq >/dev/null 2>&1 || fail "Install jq to prepare the policy JSON."
 statements=$(printf '%s\n' "$policy_lines" | jq -Rces 'split("\n") | map(select(length > 0)) | unique')
 

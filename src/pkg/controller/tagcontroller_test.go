@@ -272,13 +272,23 @@ func TestUniformSearchDiscovery(t *testing.T) {
 
 func TestTaggedOnlyReportKeepsScheduleCandidates(t *testing.T) {
 	untagged := item("untagged", "Instance", "1")
-	untagged.DefinedTags = nil
-	c, h, search := testController(untagged, item("tagged", "Instance", "1"))
+	untagged.DefinedTags = map[string]map[string]any{"PilotSchedule": {"AnyDay": "defined-value"}}
+	untagged.FreeformTags = map[string]string{"Schedule.AnyDay": "freeform-value"}
+	c, h, search := testController(untagged, item("tagged", "Instance", "0"), item("bucket", "Bucket", "1"))
 	c.taggedOnly = true
+	var logs bytes.Buffer
+	c.log = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	plan, err := c.Plan(context.Background())
 	require.NoError(t, err)
 	require.Len(t, plan.Resources, 1)
 	assert.Equal(t, "tagged", plan.Resources[0].ID)
+	assert.Equal(t, "off", plan.Resources[0].Action)
 	assert.Equal(t, 2, search.calls)
 	assert.EqualValues(t, 1, h.plans.Load())
+	assert.Zero(t, h.writes.Load())
+	assert.Contains(t, logs.String(), "tag_namespace=Schedule search_items=6 candidates=1 excluded_unsupported_type=2 excluded_missing_namespace=2 duplicates=1")
+	assert.Contains(t, logs.String(), "resource_id=untagged type=Instance reason=missing_schedule_namespace expected_namespace=Schedule defined_namespaces=[PilotSchedule] freeform_tag_keys=[Schedule.AnyDay]")
+	assert.Contains(t, logs.String(), "resource_id=bucket type=Bucket reason=unsupported_type")
+	assert.NotContains(t, logs.String(), "defined-value")
+	assert.NotContains(t, logs.String(), "freeform-value")
 }

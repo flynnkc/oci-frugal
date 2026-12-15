@@ -255,10 +255,13 @@ describe schedule setup and invocation permissions.
 
 ### Create policies with the OCI CLI
 
-Create the function's dynamic group first. The helper generates grants for all
-supported workload types when you omit the service list. Append specific service
-names, such as `compute base-database`, to limit the grants. The helper requires
-`jq` for preview and uses the OCI CLI in the tenancy's home region for creation.
+Create the function's dynamic group first. Pass its name in the default
+identity domain, such as `frugal-function`, or qualify it for another domain,
+such as `Operations/frugal-function`. The helper also accepts a dynamic group
+OCID. It generates grants for all supported workload types when you omit the
+service list. Append specific service names, such as `compute base-database`,
+to limit the grants. The helper requires `jq` for preview and uses the OCI CLI
+in the tenancy's home region for creation. [OCI IAM policy subjects](https://docs.oracle.com/en-us/iaas/Content/Identity/policysyntax/subject.htm)
 If `OCI_CLI_PROFILE` selects a session-token profile, add `--auth security_token`
 before `workload`, or set `OCI_CLI_AUTH=security_token` for both deployment
 helpers. [OCI CLI token-based authentication](https://docs.oracle.com/en-us/iaas/Content/API/SDKDocs/clitoken.htm)
@@ -268,12 +271,12 @@ export OCI_CLI_PROFILE='your-oci-profile'
 export OCI_CLI_REGION='your-tenancy-home-region'
 tenancy_ocid='<tenancy-ocid>'
 workload_compartment_ocid='<workload-compartment-ocid>'
-function_group_ocid='<function-dynamic-group-ocid>'
+function_group='frugal-function'
 
 sh scripts/deploy-policies.sh workload \
-    "$tenancy_ocid" "$workload_compartment_ocid" frugal-workload "$function_group_ocid"
+    "$tenancy_ocid" "$workload_compartment_ocid" frugal-workload "$function_group"
 sh scripts/deploy-policies.sh --apply workload \
-    "$tenancy_ocid" "$workload_compartment_ocid" frugal-workload "$function_group_ocid"
+    "$tenancy_ocid" "$workload_compartment_ocid" frugal-workload "$function_group"
 ```
 
 The first command previews the policy JSON locally. The second attaches it
@@ -293,8 +296,9 @@ Add `--read-only` before `workload` for read-only IAM grants, or
 `--skip-region-discovery` when the function uses an explicit region selection.
 For pool members or Data Science private endpoints in another compartment,
 use `--pool-member-compartment` or `--endpoint-compartment` with that OCID.
-Run `sh scripts/deploy-policies.sh --help` for all service names and for the
-`deployer`, `invoker`, and `schedule-admin` commands.
+Run `sh scripts/deploy-policies.sh --help` for all service names. For deployment
+operator and invocation permissions, use the policy statements under
+[Grant invocation access](#grant-invocation-access).
 
 Reruns reuse an identical active policy. If an existing policy with the same
 name has different statements, review and edit it in OCI before rerunning.
