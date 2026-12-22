@@ -42,9 +42,9 @@ estimate savings, coordinate parent/child schedules, drain application workloads
 or order service startup/shutdown. Native pool operations and independently tagged
 member-instance operations are both supported.
 
-Capacity scaling and the external HTTP API belong to milestones 3 and 2 respectively and
-are not implemented yet. Numeric capacity values and flex sizing are rejected rather
-than treated as power flags.
+Capacity scaling and the external HTTP API belong to milestones 3 and 2 respectively.
+Positive integer schedule values from OCI-AutoScale request power on at the
+resource's configured capacity and shape.
 
 ## Build and preview
 
@@ -109,7 +109,7 @@ can create the namespace and key definitions. Hourly values have exactly 24
 comma-separated tokens, indexed from midnight in the selected timezone:
 
 - `0`: power off.
-- `1`: power on.
+- Any positive decimal integer (`1`, `2`, `128`, etc.): power on.
 - `*`: leave the resource unchanged.
 
 Example: `Schedule.AnyDay` starts at 08:00 and stops at 18:00:
@@ -118,10 +118,11 @@ Example: `Schedule.AnyDay` starts at 08:00 and stops at 18:00:
 0,0,0,0,0,0,0,0,1,1,1,1,1,1,1,1,1,1,0,0,0,0,0,0
 ```
 
-A trailing `# comment` is supported. Tokens such as negative numbers, empty hourly
-slots, capacity numbers above `1`, and `(cpu:memory)` return errors. The entire selected
-schedule is validated before any operation is planned, including hours other than the
-current hour.
+A trailing `# comment` is supported. Positive integers may have a leading `+` or
+leading zeros. Use the literal `0` for power off. Tokens such as negative numbers,
+fractions, empty hourly slots, and `(cpu:memory)` return errors. The entire selected
+schedule is validated before any operation is planned, including hours other than
+the current hour.
 
 The case-sensitive precedence, from lowest to highest, is:
 
@@ -129,11 +130,12 @@ The case-sensitive precedence, from lowest to highest, is:
 2. `WeekDay` or `Weekend`
 3. Day name, such as `Monday`
 4. Nth weekday, such as `Monday2`
-5. `DayOfMonth`, such as `1:0,15:1,28:*`
+5. `DayOfMonth`, such as `1:0,15:3,28:*`
 
-`DayOfMonth` sets one value for all hours on each listed day. Duplicate days, days
-outside 1–31, and malformed pairs are errors. Resources without the namespace, without
-an applicable schedule, or with `*` for the current hour are skipped.
+`DayOfMonth` accepts the same power values and sets one value for all hours on each
+listed day. Duplicate days, days outside 1–31, and malformed pairs are errors.
+Resources without the namespace, without an applicable schedule, or with `*` for the
+current hour are skipped.
 
 One instant is captured at the start of a run and evaluated in the configured timezone
 for every region, including daylight saving time when applicable. The CLI defaults

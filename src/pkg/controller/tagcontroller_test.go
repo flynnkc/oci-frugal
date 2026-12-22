@@ -139,7 +139,7 @@ func TestPlanningErrorsBlockWrites(t *testing.T) {
 	for _, bad := range []rs.ResourceSummary{
 		{ResourceType: common.String("Instance"), DefinedTags: map[string]map[string]interface{}{"Schedule": {"AnyDay": strings.TrimSuffix(strings.Repeat("1,", 24), ",")}}},
 		{Identifier: common.String("missing-type"), DefinedTags: map[string]map[string]interface{}{"Schedule": {"AnyDay": strings.TrimSuffix(strings.Repeat("0,", 24), ",")}}},
-		item("bad", "Instance", "3"),
+		item("bad", "Instance", "3.5"),
 		item("bad", "Instance", "-1"),
 		item("bad", "Instance", "broken"),
 	} {
@@ -171,7 +171,7 @@ func TestSkippedResourcesAndActionFilter(t *testing.T) {
 		untagged,
 		item("wildcard", "Instance", "*"),
 		item("off", "Instance", "0"),
-		item("on", "Instance", "1"),
+		item("on", "Instance", "3"),
 	)
 	var logs bytes.Buffer
 	c.log = slog.New(slog.NewTextHandler(&logs, nil))

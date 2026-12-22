@@ -60,18 +60,17 @@ func TestEvaluate_NumericMapping(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, action.OFF, act)
 
-	// all ones => ON
-	act, err = sch.Evaluate(map[string]string{"AnyDay": repeat24("1")})
-	require.NoError(t, err)
-	assert.Equal(t, action.ON, act)
+	for _, token := range []string{"1", "2", "128", "+2", "0003", "18446744073709551616"} {
+		act, err := sch.Evaluate(map[string]string{"AnyDay": repeat24(token)})
+		require.NoError(t, err, "token %q", token)
+		assert.Equal(t, action.ON, act, "token %q", token)
+	}
 
-	// Capacity values must not alias power flags before scaling is implemented.
-	for _, token := range []string{"2", "3", "4", "128", "-1", "", "(4:8)"} {
-		act, err = sch.Evaluate(repeat24(token))
+	for _, token := range []string{"-1", "+0", "00", "", "2.5", "1e2", "0x2", "(4:8)"} {
+		act, err := sch.Evaluate(repeat24(token))
 		assert.Error(t, err, "token %q", token)
 		assert.Equal(t, action.NULL_ACTION, act, "token %q", token)
 	}
-
 }
 
 func TestEvaluate_UnsupportedParenthesis(t *testing.T) {
@@ -86,7 +85,7 @@ func TestEvaluate_DayOfMonth(t *testing.T) {
 	// Build DayOfMonth string matching today's day
 	today := time.Now().In(time.Local).Day()
 	sch := NewAnykeyNLScheduler()
-	domStr := fmt.Sprintf("%d:1", today)
+	domStr := fmt.Sprintf("%d:3", today)
 	act, err := sch.Evaluate(map[string]string{"DayOfMonth": domStr})
 	require.NoError(t, err)
 	assert.Equal(t, action.ON, act)
@@ -140,14 +139,14 @@ func TestTimezoneAndPrecedence(t *testing.T) {
 
 func TestInvalidScheduleFailsClosed(t *testing.T) {
 	s := NewAnykeyNLSchedulerAt(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), time.UTC)
-	// A malformed later hour must prevent a valid current-hour stop.
-	tokens := strings.Split(repeat24("0"), ",")
+	// A malformed later hour must prevent a valid current-hour start.
+	tokens := strings.Split(repeat24("2"), ",")
 	tokens[23] = "bad"
 	invalid := strings.Join(tokens, ",")
 	a, err := s.Evaluate(invalid)
 	assert.Error(t, err)
 	assert.Equal(t, action.NULL_ACTION, a)
-	for _, v := range []string{"bad", "0:1", "32:1", "1:0,1:1", "1:2", "2:"} {
+	for _, v := range []string{"bad", "0:1", "32:1", "1:0,1:1", "1:-2", "1:2,2:2.5", "2:"} {
 		a, err := s.Evaluate(map[string]string{"AnyDay": repeat24("0"), "DayOfMonth": v})
 		assert.Error(t, err, "DayOfMonth %q", v)
 		assert.Equal(t, action.NULL_ACTION, a, "DayOfMonth %q", v)

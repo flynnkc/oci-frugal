@@ -24,6 +24,11 @@ timezone or the all-regions default.
 
 ## Preview and enable
 
+When migrating OCI-AutoScale tags, include values above `1` in the preview review.
+Any positive integer in an hourly schedule or a `DayOfMonth` entry requests power
+on. Existing tags with those values can now produce start requests. Resource
+capacity and shape remain as configured in OCI.
+
 For an explicitly authorized sandbox target (replace example values):
 
 ```sh

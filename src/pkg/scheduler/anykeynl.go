@@ -180,30 +180,39 @@ func (ts AnykeyNLScheduler) parseSchedule(sch string, hour int) (action.Action,
 	}
 
 	tokens := strings.Split(sch, ",")
-	// Trim tokens
-	for i := range tokens {
-		tokens[i] = strings.TrimSpace(tokens[i])
-	}
-
 	// Enforce exactly 24 tokens
 	if len(tokens) != 24 {
 		return act, ErrInvalidTokenCount{Expected: 24, Got: len(tokens)}
 	}
 
 	// Validate the whole schedule before permitting any power action.
-	for _, token := range tokens {
-		if token != "0" && token != "1" && token != "*" {
-			return act, ErrUnsupportedToken{Token: token}
+	for i, token := range tokens {
+		decision, err := parsePowerToken(strings.TrimSpace(token))
+		if err != nil {
+			return action.NULL_ACTION, err
 		}
-	}
-	switch tokens[hour] {
-	case "0":
-		act = action.OFF
-	case "1":
-		act = action.ON
+		if i == hour {
+			act = decision
+		}
 	}
 
 	return act, nil
+}
+
+func parsePowerToken(token string) (action.Action, error) {
+	switch token {
+	case "0":
+		return action.OFF, nil
+	case "*":
+		return action.NULL_ACTION, nil
+	}
+
+	// Only the sign matters, so positive values need not fit into a Go integer.
+	digits := strings.TrimLeft(strings.TrimPrefix(token, "+"), "0")
+	if digits != "" && strings.Trim(digits, "0123456789") == "" {
+		return action.ON, nil
+	}
+	return action.NULL_ACTION, ErrUnsupportedToken{Token: token}
 }
 
 // toStringMap normalizes expected OCI defined tag maps into a map[string]string.
@@ -242,7 +251,7 @@ func dayOfMonthOverride(v string, today int) (string, bool, error) {
 		if len(kv) != 2 {
 			return "", false, ErrInvalidToken{
 				Token:  pair,
-				Reason: "expected day:0, day:1, or day:*",
+				Reason: "expected day:0, day:<positive integer>, or day:*",
 			}
 		}
 		day, err := strconv.Atoi(strings.TrimSpace(kv[0]))
@@ -254,8 +263,8 @@ func dayOfMonthOverride(v string, today int) (string, bool, error) {
 			}
 		}
 		seen[day] = true
-		if value != "0" && value != "1" && value != "*" {
-			return "", false, ErrUnsupportedToken{Token: value}
+		if _, err := parsePowerToken(value); err != nil {
+			return "", false, err
 		}
 		if day == today {
 			active = strings.TrimSuffix(strings.Repeat(value+",", 24), ",")
