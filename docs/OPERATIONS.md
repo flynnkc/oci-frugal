@@ -1,8 +1,8 @@
-# Controlled internal pilot runbook
+# Operations runbook
 
 ## Before enabling writes
 
-Close the pilot gates in [READINESS.md](READINESS.md). Record the owner and backup,
+Record the owner and backup,
 approved resources/services, principal, region, timezone, tag namespace, cadence,
 report retention location and alert destination in an access-controlled internal
 record. Do not commit tenant inventories or credentials here.
@@ -32,7 +32,7 @@ capacity and shape remain as configured in OCI.
 For an explicitly authorized sandbox target (replace example values):
 
 ```sh
-/tmp/oci-frugal -dry-run -region us-ashburn-1 -tz America/New_York -tag PilotSchedule -timeout 10m
+/tmp/oci-frugal -dry-run -region us-ashburn-1 -tz America/New_York -tag SandboxSchedule -timeout 10m
 ```
 
 This authenticates and reads OCI. Check for `exit_code: 0` and `phase: dry_run`.
@@ -42,17 +42,17 @@ operations against the approved inventory.
 Discovery is not proof that all intended resources were visible. Compare against
 an independently approved inventory. Fix all planning failures before execution.
 
-After approval for sandbox writes, use the same options without `-dry-run`.
+After approval for sandbox writes, use the same options with `-dry-run=false`.
 Execution replans; it does not consume the previously reviewed dry-run artifact.
-Changes to tags/inventory between runs therefore affect the actions. Keep the
-pilot small and review the fresh execution report. Compute defaults to soft stop;
+Changes to tags or inventory between runs can affect the actions. Start with a
+small scope and review the execution report. Compute defaults to soft stop;
 use hard stop only when explicitly approved. Verify actual final states in OCI:
 `submitted` only confirms request acceptance.
 
 Store stdout JSON and stderr separately with restrictive access. Alert on exit 1
 (runtime failure), exit 2 (configuration error), missing/late runs and per-operation
-failures. Exit 0 does not establish eventual completion. Monitor completion via
-OCI during the pilot. Do not automatically loop failed invocations.
+failures. Monitor resource state in OCI until operations complete. Investigate
+failed invocations before retrying.
 
 ## Failure and recovery
 
@@ -71,9 +71,9 @@ For a binary regression, disable scheduling, restore the retained known-good
 binary/configuration, preview and validate before resuming. Reverting code does
 not reverse power operations already accepted by OCI.
 
-## Added service inputs
+## Resource discovery and dependencies
 
-Review [resource support](RESOURCE_SUPPORT.md) when enabling the new adapters.
+Review [resource support](RESOURCE_SUPPORT.md) when enabling a resource type.
 All resource inventory comes from OCI Resource Search, including MySQL and
 HeatWave. A resource missing from Search is not scheduled; there is no service
 listing fallback, synthetic child or special HeatWave tag namespace. Independent
@@ -86,7 +86,7 @@ dependency ordering belong to the platform engineer and invoking workflow.
 See the [deployment guide](../DEPLOYMENT_GUIDE.md) for packaging, configuration,
 and scheduling.
 
-Set `FRUGAL_REGIONS` to the approved list for a region-scoped pilot. With both
+Set `FRUGAL_REGIONS` to the approved list for a region-scoped deployment. With both
 `FRUGAL_REGIONS` and `FRUGAL_REGION` unset, the function discovers all ready
 subscribed regions and needs the tenancy-level subscription lookup grant.
 Before upgrading an existing function that relied on its local region, set

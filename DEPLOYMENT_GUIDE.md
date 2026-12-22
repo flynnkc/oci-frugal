@@ -3,7 +3,7 @@
 Deploy Frugal as a code-only Go function using the OCI managed runtime `ol9`.
 Start with an approved sandbox application in an OC1 region. You need permission
 to create and invoke the function and an IAM administrator who can grant its
-resource principal access to the pilot resources. [OCI code-only prerequisites](https://docs.oracle.com/en-us/iaas/Content/Functions/Tasks/functions-codeonly-creating.htm)
+resource principal access to the resources in scope. [OCI code-only prerequisites](https://docs.oracle.com/en-us/iaas/Content/Functions/Tasks/functions-codeonly-creating.htm)
 
 ## 1. Build the archive
 
@@ -29,16 +29,16 @@ with the reviewed Git revision for rollback.
 1. Open the Functions tab of the application in the OCI Console and choose
    **Create from archive**. Upload the ZIP for your application's architecture,
    choose runtime `ol9`, and name the function `oci-frugal`.
-2. Set memory to **512 MB** for the initial pilot and the synchronous timeout to
+2. Set memory to **512 MB** for initial validation and the synchronous timeout to
    **300 seconds**. Set the detached timeout to **300 seconds** before scheduling.
-3. Set the function configuration using the approved pilot values.
+3. Configure the function for the approved deployment scope.
 
-| Setting | Pilot configuration |
+| Setting | Configuration |
 | --- | --- |
 | `FRUGAL_DRY_RUN` | `true`. This is also the function default. |
 | `FRUGAL_REGIONS` | Optional comma-separated list of distinct full OCI region names. When omitted, Frugal uses `FRUGAL_REGION` if set or discovers all ready subscribed regions. |
 | `FRUGAL_TIMEZONE` | Schedule timezone. Defaults to `UTC`. Set an IANA timezone such as `America/New_York` for schedules defined in local time. |
-| `FRUGAL_TAG_NAMESPACE` | Defined tag namespace. Defaults to `Schedule`. Set a custom name such as `PilotSchedule` if the tag definitions use it. |
+| `FRUGAL_TAG_NAMESPACE` | Defined tag namespace. Defaults to `Schedule`. Set a custom name such as `SandboxSchedule` if the tag definitions use it. |
 | `FRUGAL_ACTION_TYPE` | `all`, `on`, or `off`. |
 | `FRUGAL_RATE` and `FRUGAL_BURST` | Regional API budget. Defaults are five HTTP attempts per second and a burst of ten. |
 
@@ -316,8 +316,8 @@ OCID or set `OCI_CLI_AUTH=security_token`.
 ```sh
 tag_compartment_ocid='<tag-namespace-compartment-ocid>'
 
-sh scripts/deploy-schedule-tags.sh "$tag_compartment_ocid" PilotSchedule AnyDay WeekDay Weekend
-sh scripts/deploy-schedule-tags.sh --apply "$tag_compartment_ocid" PilotSchedule AnyDay WeekDay Weekend
+sh scripts/deploy-schedule-tags.sh "$tag_compartment_ocid" SandboxSchedule AnyDay WeekDay Weekend
+sh scripts/deploy-schedule-tags.sh --apply "$tag_compartment_ocid" SandboxSchedule AnyDay WeekDay Weekend
 ```
 
 The helper reuses active definitions with matching names and creates missing

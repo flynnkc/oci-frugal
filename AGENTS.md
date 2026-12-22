@@ -2,8 +2,8 @@
 
 ## Purpose and scope
 OCI Frugal is a Go CLI thatsubmits resource power requests. The handling behavior
-is dictated by one or more pluggable Schedulers. Read README.md,
-docs/READINESS.md, and docs/OPERATIONS.md before changing behavior.
+is dictated by one or more pluggable Schedulers. Read README.md and
+docs/OPERATIONS.md before changing behavior.
 
 ## Repository map
 - src/main.go: CLI parsing, orchestration, JSON reports and exit codes.

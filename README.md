@@ -1,11 +1,11 @@
 # OCI Frugal
 
-OCI Frugal discovers tagged OCI resources, evaluates an hourly schedule, and submits
-power requests concurrently. It is being developed as a replacement for
-[OCI-AutoScale](https://github.com/AnykeyNL/OCI-AutoScale), with planning and execution
-separated to support future scheduling APIs.
+OCI Frugal starts and stops Oracle Cloud Infrastructure (OCI) resources on an
+hourly schedule stored in defined tags. Run it from the CLI or deploy it to OCI
+Functions. Each run plans actions for every selected region before submitting
+power requests and returns a JSON report.
 
-## Current scope: milestone 1
+## Supported resources
 
 Supported power operations:
 
@@ -17,7 +17,7 @@ Supported power operations:
 | Autonomous Database | Start | Stop |
 | Analytics instance | Start | Stop |
 | MySQL DB system | Start | Stop with MySQL FAST shutdown |
-| HeatWave cluster | Start | Stop |
+| HeatWave cluster (requires a compatible Search record) | Start | Stop |
 | Data Science notebook session | Activate | Deactivate |
 | Data Science model deployment | Activate | Deactivate |
 | PostgreSQL DB system | Start | Stop |
@@ -25,16 +25,15 @@ Supported power operations:
 | Container Instance | Start | Stop |
 | GoldenGate deployment | Start | Stop |
 
-DB node discovery uses the Database API, follows pagination, and includes all nodes.
-The existing Base Database handler supports VM DB systems; bare metal and Exadata
-DB systems remain outside that handler's scope. Other resource types are outside
-current discovery scope. Adapter type names and the uniform Resource Search discovery contract are
-listed in [resource support](docs/RESOURCE_SUPPORT.md).
+Base Database support covers VM DB systems. Frugal uses the Database API to
+enumerate all nodes of a discovered VM DB system, following pagination.
+See [resource support](docs/RESOURCE_SUPPORT.md) for adapter type names and
+lifecycle requirements.
 
-All resource inventory comes from `query all resources`, filtered locally to
-supported resource types. There are no MySQL listing fallbacks, synthetic HeatWave
-children, or extra discovery IAM requirements. Resources not returned by OCI Search
-are not scheduled; MySQL/HeatWave adapters depend on compatible Search records.
+Frugal discovers resources through OCI Resource Search and filters the results
+to supported types. MySQL and HeatWave scheduling requires compatible Search
+records. Independent HeatWave scheduling requires an identifier accepted by
+the HeatWave power API.
 
 Platform engineers own resource selection, savings/shape considerations, scheduling
 of pool members versus pools, and dependencies between services. Frugal does not
@@ -42,24 +41,26 @@ estimate savings, coordinate parent/child schedules, drain application workloads
 or order service startup/shutdown. Native pool operations and independently tagged
 member-instance operations are both supported.
 
-Capacity scaling and the external HTTP API belong to milestones 3 and 2 respectively.
-Positive integer schedule values from OCI-AutoScale request power on at the
-resource's configured capacity and shape.
+Frugal submits power actions at each resource's configured capacity and shape.
 
 ## Build and preview
 
-Use Go 1.26.11 or newer, as specified in `go.mod`.
+Build from the repository root with Go 1.26.11 or newer, as specified in
+`go.mod`. Configure an OCI principal with discovery and read permissions, and
+apply the [schedule tags](#schedule-tags) to the resources you intend to manage.
 
 ```sh
 go build -o /tmp/oci-frugal ./src
 /tmp/oci-frugal -dry-run -region us-ashburn-1 -tz America/New_York
 ```
 
-Dry runs authenticate to OCI and make read requests to discover and validate operations,
-but never submit power requests. Review the JSON output before enabling execution:
+Dry runs authenticate to OCI and make read requests to discover and validate
+operations. Review the JSON report against your intended inventory and actions.
+Use the same settings for execution once writes are authorized for that scope.
+Execution plans again using current inventory and schedule tags.
 
 ```sh
-/tmp/oci-frugal -region us-ashburn-1 -tz America/New_York -action all
+/tmp/oci-frugal -dry-run=false -region us-ashburn-1 -tz America/New_York
 ```
 
 API key authentication defaults to `~/.oci/config`, profile `DEFAULT`. The CLI also
@@ -144,7 +145,8 @@ invocations if regions need different schedules.
 
 ## Flags and environment
 
-Flags override environment variables.
+The following defaults apply to the CLI. Flags override environment variables.
+See [OCI Functions](#oci-functions) for function defaults and region selection.
 
 | Flag | Environment variable | Default |
 | --- | --- | --- |
@@ -167,7 +169,7 @@ Invalid action, shutdown, timezone, timeout, and log-level settings return error
 `-action on` and `-action off` filter power actions; they do not mean scale up or scale
 down.
 
-## Results and failures
+## Reports and logging
 
 Standard output contains one JSON document. Diagnostics and help go to standard error.
 Exit codes are:
@@ -241,39 +243,6 @@ For example, to reserve a smaller local budget:
 /tmp/oci-frugal -dry-run -region us-ashburn-1 -rate 1 -burst 2 -v debug
 ```
 
-Run the CLI from an external scheduler at the desired interval. Avoid overlapping
-invocations: cross-process deduplication, durable jobs, completion tracking, and
-schedule management are not part of this milestone. The CLI does not yet include
-compartment filters; scope access with the OCI principal and region selection.
-
-## Validation
-
-```sh
-go test -race -cover ./...
-go vet ./...
-```
-
-GitHub Actions runs formatting, race-enabled tests, vet, and a binary build on pushes
-and pull requests.
-
-Tests use mocked OCI clients and cover read-only planning, action filtering, timezone
-and schedule precedence, lifecycle checks, graceful/hard Compute shutdown, DB pagination
-and multiple nodes, discovery/action failures, stale state, cancellation, limiter
-shutdown, and process exit codes. Extended-service tests also exercise actual SDK request
-construction and response parsing against an in-memory HTTP dispatcher, including
-read-only planning, stale-state no-ops, failures, cancellation, regional routing,
-uniform Search discovery. They do not contact OCI. Live OCI integration and
-comparative performance benchmarks remain outstanding.
-
-## Internal adoption and development
-
-See the [readiness assessment](docs/READINESS.md) for the internal pilot verdict,
-prioritized adoption gates and validation limits, and the
-[operations runbook](docs/OPERATIONS.md) for controlled execution and recovery.
-[AGENTS.md](AGENTS.md) guides AI-assisted changes;
-[CONTRIBUTING.md](CONTRIBUTING.md) describes review and local checks (`make check`).
-See [SECURITY.md](SECURITY.md) for credential handling and private reporting.
-
 ### Execution progress
 
 At the default info level, logs show each scheduling decision for resources with
@@ -290,3 +259,18 @@ final JSON report.
 The heartbeat indicates the process is active, including while waiting on rate
 limits or SDK responses; it does not indicate cloud operation completion. Debug
 and info logs contain resource identifiers and should be handled as infrastructure metadata.
+
+## Scheduled operation
+
+Use an external scheduler for the CLI or configure an OCI Functions trigger.
+Serialize scheduled and manual invocations against the same resources. Scope
+access through the OCI principal's compartment permissions and explicit region
+selection. Verify final resource states in OCI. See the
+[operations runbook](docs/OPERATIONS.md) for rollout, monitoring, recovery, and
+preview checks for schedules migrated from OCI-AutoScale.
+
+## Contributing and security
+
+Run `make check` for local validation. The test suite uses mocked OCI clients.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for review and testing and
+[SECURITY.md](SECURITY.md) for credential handling and vulnerability reporting.

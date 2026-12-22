@@ -1,6 +1,6 @@
 # Resource support and scheduling
 
-All resource kinds use the existing hourly schedule syntax, timezone, action
+All resource kinds use the same hourly schedule syntax, timezone, action
 filters, dry-run mode, regional request budget, run deadline and JSON reporting.
 Planning is read-only. Execution rechecks state, skips already satisfied actions,
 rejects transitional/unknown states and records accepted submissions separately
@@ -24,15 +24,13 @@ from completion. This CLI does not wait for asynchronous power operations to fin
 | Container Instances | ContainerInstance | ACTIVE / INACTIVE |
 | GoldenGate | GoldenGateDeployment | ACTIVE / INACTIVE |
 
-The added adapters match resource type names without case sensitivity. Existing
-Compute, Base Database and Analytics report names retain their original spelling.
-The Base Database adapter's existing VM-only scope is unchanged.
+The Base Database adapter supports VM DB systems.
 
 All resource inventory uses the same `query all resources` request, standard
 Search pagination and local supported-type filtering. Unrelated resource types
 are ignored. Results are deduplicated by resource type and OCID, preserving distinct
-targets that share an identifier. Search failures block writes through the existing
-planning barrier. Service-specific reads still validate lifecycle state and, for
+targets that share an identifier. A Search failure in any region blocks writes.
+Service-specific reads validate lifecycle state and, for
 Base Database, enumerate the DB nodes needed for an operation.
 
 There are no fallback ListDbSystems/ListCompartments discovery calls, synthetic
@@ -51,13 +49,9 @@ Search record with a supported resource type, identifier and normal defined tags
 under `Schedule` (or `-tag`). No extra compartment-listing IAM permission is needed.
 Missing Search support is treated as an OCI service gap, without a CLI workaround.
 
-The HeatWave power API addresses the cluster by its parent DB system OCID. The
-retained adapter therefore requires a Search identifier compatible with that API.
-Until OCI exposes a compatible record, independent HeatWave scheduling is not
-available through the CLI. Frugal does not create a child record from a MySQL
-parent, remap tags from `ScheduleHeatWave`, or infer future OCI Search identifiers.
-When OCI exposes an independent HeatWave OCID, its mapping to the power API's parent
-DB system ID will need verification.
+The HeatWave power API addresses the cluster by its parent DB system OCID.
+Independent HeatWave scheduling requires a Search record whose identifier can
+be passed to that API. Frugal reads schedule tags from the Search record.
 
 MySQL DB shutdown uses FAST mode. `-shutdown soft|hard` controls Compute instances
 and native Compute pool operations, with soft as the default. No capacity, shape
@@ -65,7 +59,7 @@ or cluster-size changes are submitted when starting any service.
 
 Platform engineers choose parent/child schedules, tag inheritance, pool/member
 schedules and startup order. Frugal does not arbitrate those choices, infer savings,
-or add cost-based eligibility checks to the new adapters. Different resources can
+or apply cost-based eligibility checks. Different resources can
 execute concurrently. Operators must arrange dependencies outside this invocation.
 
 ## SDK, permissions and verification
@@ -74,11 +68,11 @@ PostgreSQL start/stop requires OCI SDK v65.120.0. The repository requires Go
 1.26.11 or newer. CI reads its version from go.mod.
 
 The principal needs discovery/read permissions and the corresponding service
-start/stop or activate/deactivate permissions. New adapters do not provision tags,
+start/stop or activate/deactivate permissions. Adapters do not provision tags,
 override GoldenGate resource locks, terminate resources or add blanket retries.
 Review service-specific IAM and API availability for your region and principal.
 
 The regression suite uses mocked HTTP dispatch with synthetic credentials. It
 checks SDK paths, verbs, request bodies, IDs, regional routing, request-budget
-participation, lifecycle rechecks, no-ops, failures and cancellation for every new
-adapter. Sandbox validation of each adopted service remains an operator activity.
+participation, lifecycle rechecks, no-ops, failures and cancellation for extended
+service adapters. Validate each service in your sandbox before enabling writes.

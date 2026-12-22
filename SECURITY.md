@@ -1,9 +1,9 @@
 # Security
 
-This CLI can shut down cloud resources. Only an explicitly designated, tested
-internal pilot environment should receive execution permissions before the
-readiness gates in docs/READINESS.md are closed. No supported release/security
-response commitment has been established yet.
+Frugal can shut down cloud resources. Grant execution permissions only for
+explicitly approved environments and validate the intended scope using the
+[operations runbook](docs/OPERATIONS.md) before enabling writes. The project
+currently has no formal release support or security response commitment.
 
 Report suspected vulnerabilities privately to the repository's designated internal
 maintainer through the organization's approved security channel. If no maintainer
@@ -17,6 +17,6 @@ who can edit scheduling tags: tag edits can effectively request power changes.
 Treat JSON reports and debug output as sensitive infrastructure metadata and use
 access-controlled storage with an organization-approved retention period.
 
-Run dependency vulnerability review before pilot and on updates. Existing CI
+Run dependency vulnerability review before rollout and on updates. Existing CI
 checks test behavior; they do not establish absence of vulnerabilities or prove
 least-privilege IAM. See CONTRIBUTING.md for the optional local scanner target.

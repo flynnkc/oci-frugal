@@ -16,6 +16,8 @@ Do not attach raw tenant reports, credentials or private resource inventories.
 Live sandbox validation is a separately authorized operator activity; follow
 [the runbook](docs/OPERATIONS.md). No live cloud calls belong in default tests.
 
-Before internal adoption, appoint maintainers and configure required CI checks
-and review protection in the repository host. Documentation cannot enforce those
-settings. Track pilot gates in [the readiness assessment](docs/READINESS.md).
+Repository maintainers configure required CI checks and review protections in
+the repository host. GitHub Actions checks formatting, race-enabled tests, vet,
+and binary builds. The mocked tests cover scheduling, discovery and pagination,
+lifecycle rechecks, power request construction, partial failures, cancellation,
+and regional rate limiting. Validate live behavior through the operator runbook.
