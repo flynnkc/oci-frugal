@@ -46,9 +46,13 @@ Authentication comes from the function resource principal. Configuration is read
 from the environment. The invocation payload is ignored. See the [schedule tag
 reference](README.md#schedule-tags) for the tag syntax.
 
-## 3. Required IAM policies and dynamic group creation
+## 3. Configure IAM
 
 ### Create the function's dynamic group
+
+This group contains the Frugal function and authorizes its workload API calls.
+For the schedule's permission to invoke Frugal, use the
+[direct Resource Scheduler grant](#grant-resource-scheduler-invocation-permissions).
 
 1. Copy the function OCID from its details page after creating it.
 2. In the OCI Console, open **Identity & Security → Domains**, select the
@@ -229,6 +233,8 @@ Allow group id <deployment-group-ocid> to manage functions-family in compartment
 Allow group id <reviewer-group-ocid> to use fn-invocation in compartment id <function-compartment-ocid> where target.function.id = '<function-ocid>'
 ```
 
+### Grant Resource Scheduler invocation permissions
+
 If you use OCI Resource Scheduler, grant the schedule administrators permission
 to create and manage the schedule. Apply the statement at the tenancy root.
 
@@ -236,22 +242,17 @@ to create and manage the schedule. Apply the statement at the tenancy root.
 Allow group id <schedule-admin-group-ocid> to manage resource-schedule-family in tenancy
 ```
 
-After creating the schedule, copy its OCID. Create a dynamic group named
-`frugal-scheduler` with the following matching rule. Use the new group's OCID
-in the invocation policy and verify that a scheduled dry run returns a report.
+After creating the schedule, copy its OCID. To grant invocation directly to
+that schedule, apply this policy with the schedule OCID, function compartment
+OCID, and function OCID. The conditions restrict the grant to that schedule
+and function. This grant requires only the schedule's resource principal.
 
 ```text
-ALL {resource.type = 'resourceschedule', resource.id = '<schedule-ocid>'}
+Allow any-user to use fn-invocation in compartment id <function-compartment-ocid> where all {request.principal.type = 'resourceschedule', request.principal.id = '<schedule-ocid>', target.function.id = '<function-ocid>'}
 ```
 
-```text
-Allow dynamic-group id <scheduler-dynamic-group-ocid> to use fn-invocation in compartment id <function-compartment-ocid> where target.function.id = '<function-ocid>'
-```
-
-Grant workload read and power permissions to the function's dynamic group.
-[OCI scheduling prerequisites](https://docs.oracle.com/en-us/iaas/Content/Functions/Tasks/functionsschedulingfunctions-about.htm)
-and [OCI Functions policy reference](https://docs.oracle.com/en-us/iaas/Content/Identity/policyreference/functionspolicyreference.htm)
-describe schedule setup and invocation permissions.
+[Resource Scheduler IAM policy reference](https://docs.oracle.com/en-us/iaas/Content/resource-scheduler/tasks/listing-schedules.htm)
+[OCI function invocation policies](https://docs.oracle.com/en-us/iaas/Content/Functions/Tasks/functionsrestrictinguseraccess.htm)
 
 ### Create policies with the OCI CLI
 
@@ -354,12 +355,53 @@ for the acceptance checks.
 
 ## 5. Schedule and update
 
-Configure the OCI resource schedule and verify scheduled invocation with dry run
-enabled. Set `FRUGAL_DRY_RUN=false` for scheduled writes after the sandbox passes
-the timing and write checks. Scheduled invocations use detached mode.
-Configure restricted result retention and alert on missing reports, JSON errors,
-and uncertain submissions. Keep scheduled and manual invocations serialized.
+### Create an hourly schedule
+
+Keep `FRUGAL_DRY_RUN=true` and confirm the function's detached invocation
+timeout is 300 seconds. Apply the [schedule administrator grant](#grant-resource-scheduler-invocation-permissions)
+before creating the schedule.
+
+1. In the OCI Console, select the function's region. Open **Governance &
+   Administration → Resource Scheduler → Schedules** and choose **Create schedule**.
+2. Name the schedule `oci-frugal-hourly`, select its compartment, and choose
+   **Start** as the action. For a function target, this action invokes the function.
+3. Use **Static** resource selection. Filter by the function's compartment and
+   the **Function** resource type (shown as **FunctionsFunction** in some views).
+   Select only the deployed `oci-frugal` function. If **Apply parameters** appears,
+   leave the body unset. Frugal reads its configuration from the environment.
+4. On the **Schedule** page, choose **Form interface**, set **Interval** to
+   **Hourly**, and set **Repeat every** to **1**. Choose a future start date and
+   time that allows for IAM setup and propagation. For runs at five minutes past
+   each UTC hour, choose a start time such as **13:05** in UTC. Leave the end date
+   blank for an ongoing schedule.
+5. Review the action, selected function, and recurrence, then choose
+   **Create schedule**. Open the new schedule and copy its OCID. Apply the
+   [direct scheduler invocation policy](#grant-resource-scheduler-invocation-permissions)
+   using that OCID.
+
+Resource Scheduler fires on the configured cadence. Frugal uses
+`FRUGAL_TIMEZONE` to select the schedule tag and hour for each invocation.
+[OCI Resource Scheduler setup](https://docs.oracle.com/en-us/iaas/Content/resource-scheduler/tasks/create-manage.htm)
 [OCI function scheduling](https://docs.oracle.com/en-us/iaas/Content/Functions/Tasks/functionsscheduling.htm)
+
+### Verify and enable scheduled writes
+
+Scheduled invocations run in detached mode. Enable OCI Functions logging for the
+application and restrict access to the logs. You can also configure success
+and failure destinations for OCI invocation status records.
+[OCI detached invocation configuration](https://docs.oracle.com/en-us/iaas/Content/Functions/Tasks/functionsinvokingfunctions.htm)
+
+Check the schedule's next run time. After the first scheduled invocation, find
+Frugal's **Run finished** log entry and confirm `phase=dry_run` and `exit_code=0`.
+Compare the scheduling decisions in the logs with the approved scope. Alert on
+missing runs, platform errors, nonzero `exit_code` values, and uncertain
+submissions. Use the synchronous preview in step 4 when you need the full JSON
+report.
+
+Set `FRUGAL_DRY_RUN=false` to enable scheduled writes after the sandbox passes
+the timing and write checks. Keep scheduled and manual invocations serialized.
+
+### Update a scheduled function
 
 For an update, pause the schedule and wait for active invocations to finish.
 Rebuild the archive for the same application architecture, upload it to the
